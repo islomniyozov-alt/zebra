@@ -3055,6 +3055,12 @@ model SettlementBatch {
 
   notes String?
 
+  /// HISTORY, NOT A LIVE BATCH (TMS §6.2.10 part 9, migration 78). Set by
+  /// `scripts/import-datatruck-payroll.ts` and nothing else. Migration 78's
+  /// triggers refuse any update or delete of a row where it is set, and the
+  /// carry-over floor's earliest-batch fallback never counts one.
+  importedFrom ImportSource?
+
   deletedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -3073,6 +3079,11 @@ model SettlementBatch {
   @@index([organizationId, status])
   /// "Has this authority a batch for this week" — the per-company open check.
   @@index([organizationId, companyId, periodStart])
+}
+
+/// Where an imported payroll row came from (migration 78). One value today.
+enum ImportSource {
+  DATATRUCK
 }
 
 enum SettlementBatchStatus {
@@ -3265,6 +3276,16 @@ model Settlement {
   otherPayCents   Int @default(0)
   /// Hundredths — the statements print 3.75 and 465.85 miles.
   milesHundredths Int @default(0)
+
+  /// HISTORY (TMS §6.2.10 part 9, migration 78): a statement imported from
+  /// Datatruck, figures as exported, never recomputed. Its triggers refuse
+  /// every update, delete and added line. NULL on every statement Zebra made.
+  importedFrom          ImportSource?
+  /// Datatruck's `Total pay`, which is not `grossCents` (the base the tariff
+  /// applied to, its `Total gross`); they differ on 47 of 3,101 exported rows.
+  importedTotalPayCents Int?
+  /// Datatruck's `Trips`. An imported statement has no load lines to count.
+  importedTripCount     Int?
 
   lines            SettlementLine[]
   loadLines        SettlementLoadLine[]

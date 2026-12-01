@@ -282,7 +282,7 @@ export function parseLicenceExpiry(
  * carrier appearing in a future export is a held row somebody reads, never a
  * driver quietly filed under the wrong company.
  */
-const AUTHORITY_BY_MC: Readonly<Record<string, string>> = {
+export const AUTHORITY_BY_MC: Readonly<Record<string, string>> = {
   'RAM Haulage LLC': 'RAM Haulage',
   'Dolphin Transport inc': 'Dolphins Transport',
   'Midwest Global Logistics LLC': 'Midwest Global Logistics LLC',

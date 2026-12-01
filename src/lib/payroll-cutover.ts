@@ -23,6 +23,13 @@ type TxClient = Prisma.TransactionClient
 // A batch being opened counts itself, so an authority's FIRST batch carries
 // nothing over by default — its range only.
 //
+// AN IMPORTED BATCH IS NOT A LIVE ONE (TMS §6.2.10 part 9, migration 78).
+// Datatruck's history reaches back to Dec 29, 2024 and links no loads, so if
+// it counted here, clearing the setting would put the floor in 2024 and every
+// trip since — each one "on no statement" — would carry over.
+// `x."importedFrom" IS NULL` is that rule; tests/payroll-import.test.ts and
+// tests/integration/payroll-import.test.ts pin it.
+//
 // THE FLOOR BOUNDS THE CARRY-OVER, NOT THE RANGE. A batch whose range starts
 // before the floor still drafts its range; the engine's lower bound is the
 // earlier of the two (`batchLowerBound`).
@@ -61,6 +68,7 @@ export function carryOverFloorSql(companyId: Prisma.Sql): Prisma.Sql {
       (SELECT o."payrollCutoverDate" FROM "Organization" o LIMIT 1) AS stored,
       (SELECT MIN(x."periodStart") FROM "SettlementBatch" x
         WHERE x."deletedAt" IS NULL
+          AND x."importedFrom" IS NULL
           AND (${companyId} IS NULL
                OR x."companyId" = ${companyId}
                OR x."companyId" IS NULL)) AS earliest`

@@ -631,6 +631,12 @@ const RULING_SCRIPTS = [
   // keeps the unit with history and removes the rest. The rule is
   // `src/lib/vin-repair.ts`.
   'repair-duplicate-vins.ts',
+  // §6.2.10 part 9, owner's ruling 2026-12-01: Datatruck's payroll history.
+  // Preview by default, `--write` to act and only with `--org` naming the
+  // target, `--production` guarded through `assertTenancy`; refuses while a
+  // payee is unmatched. The rule is `src/lib/datatruck/payroll.ts`, and
+  // migration 78's triggers make what it writes uneditable.
+  'import-datatruck-payroll.ts',
 ]
 
 const ALLOWED = [
