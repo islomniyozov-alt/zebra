@@ -383,6 +383,116 @@ function duplicateFromRace(error: unknown): never {
   throw error
 }
 
+/**
+ * A VIN names one live unit of its kind (TMS §6.5 part 6, v11.61).
+ *
+ * Truck 1024 on dev was two live rows with one VIN: a copy added under
+ * Dolphins while RAM's original still lived, then the original restored. Two
+ * rows for one vehicle is two authorities for one truck, and Transfer had no
+ * way out of it. So every writer that can put a VIN on a live unit asks here
+ * first — Add, Edit and Restore — and the refusal names the holder, because
+ * the answer is to transfer that one rather than keep a second.
+ *
+ * LIVE ROWS ONLY, like the number: a removed unit does not hold its VIN. A
+ * blank VIN is not checked. Compared case-insensitively; every writer stores
+ * it trimmed (`optionalText`). Asked BEFORE the write, for the reason in
+ * `assertUnitAvailable`'s header. No index stands behind it, and
+ * `findDuplicateVins` in `npm run check` is the backstop.
+ */
+async function assertVinAvailable(
+  tx: TxClient,
+  kind: 'truck' | 'trailer',
+  vin: string | null | undefined,
+  excludeId?: string,
+): Promise<void> {
+  if (!vin) return
+  const where = {
+    vin: { equals: vin, mode: 'insensitive' as const },
+    deletedAt: null,
+    ...(excludeId ? { id: { not: excludeId } } : {}),
+  }
+  const select = {
+    id: true,
+    unitNumber: true,
+    company: { select: { name: true } },
+  }
+  const holder =
+    kind === 'truck'
+      ? await tx.truck.findFirst({ where, select })
+      : await tx.trailer.findFirst({ where, select })
+  if (!holder) return
+  throw new ReferenceError('vin_taken', {
+    field: 'vin',
+    conflictId: holder.id,
+    detail: `${holder.unitNumber} · ${holder.company.name}`,
+  })
+}
+
+export interface DuplicateVin {
+  kind: 'truck' | 'trailer'
+  vin: string
+  units: Array<{
+    id: string
+    unitNumber: string
+    companyName: string
+    createdAt: Date
+  }>
+}
+
+/**
+ * Every VIN carried by two or more live units of one kind. The backstop
+ * under `assertVinAvailable`: it must return an empty array
+ * (tests/integrity.test.ts), and it is the repair script's list of work.
+ */
+export async function findDuplicateVins(tx: TxClient): Promise<DuplicateVin[]> {
+  const select = {
+    id: true,
+    vin: true,
+    unitNumber: true,
+    createdAt: true,
+    company: { select: { name: true } },
+  }
+  const where = { deletedAt: null, vin: { not: null } }
+  const kinds = [
+    {
+      kind: 'truck' as const,
+      rows: await tx.truck.findMany({
+        where,
+        select,
+        orderBy: { createdAt: 'asc' },
+      }),
+    },
+    {
+      kind: 'trailer' as const,
+      rows: await tx.trailer.findMany({
+        where,
+        select,
+        orderBy: { createdAt: 'asc' },
+      }),
+    },
+  ]
+  const found: DuplicateVin[] = []
+  for (const { kind, rows } of kinds) {
+    const byVin = new Map<string, DuplicateVin['units']>()
+    for (const row of rows) {
+      const vin = row.vin?.trim().toUpperCase()
+      if (!vin) continue
+      const units = byVin.get(vin) ?? []
+      units.push({
+        id: row.id,
+        unitNumber: row.unitNumber,
+        companyName: row.company.name,
+        createdAt: row.createdAt,
+      })
+      byVin.set(vin, units)
+    }
+    for (const [vin, units] of byVin) {
+      if (units.length > 1) found.push({ kind, vin, units })
+    }
+  }
+  return found
+}
+
 async function assertCompanyInScope(
   tx: TxClient,
   companyId: string,
@@ -411,6 +521,7 @@ export async function createTruck(
   await assertCompanyInScope(tx, companyId)
   const unitNumber = requiredText(input.unitNumber, 'unitNumber')
   await assertUnitAvailable(tx, 'truck', companyId, unitNumber)
+  await assertVinAvailable(tx, 'truck', optionalText(input.vin))
 
   let created
   try {
@@ -495,6 +606,9 @@ export async function updateTruck(tx: TxClient, id: string, input: TruckEdit) {
   if (unitNumber !== undefined) {
     await assertUnitAvailable(tx, 'truck', current.companyId, unitNumber, id)
   }
+  if (input.vin !== undefined) {
+    await assertVinAvailable(tx, 'truck', optionalText(input.vin), id)
+  }
   /** Only what the form sent, each read by its own parser. */
   const when = <T>(value: unknown, read: () => T) =>
     value === undefined ? undefined : read()
@@ -556,6 +670,7 @@ export async function createTrailer(
   await assertCompanyInScope(tx, companyId)
   const unitNumber = requiredText(input.unitNumber, 'unitNumber')
   await assertUnitAvailable(tx, 'trailer', companyId, unitNumber)
+  await assertVinAvailable(tx, 'trailer', optionalText(input.vin))
 
   let created
   try {
@@ -600,6 +715,7 @@ export async function updateTrailer(
   if (!current) throw new ReferenceError('not_found')
   const unitNumber = requiredText(input.unitNumber, 'unitNumber')
   await assertUnitAvailable(tx, 'trailer', current.companyId, unitNumber, id)
+  await assertVinAvailable(tx, 'trailer', optionalText(input.vin), id)
 
   try {
     return await tx.trailer.update({
@@ -984,7 +1100,7 @@ export async function restoreAsset(
   if (kind === 'truck') {
     const truck = await tx.truck.findUnique({
       where: { id },
-      select: { companyId: true, unitNumber: true },
+      select: { companyId: true, unitNumber: true, vin: true },
     })
     if (!truck) throw new ReferenceError('not_found')
     await assertUnitAvailable(
@@ -995,6 +1111,8 @@ export async function restoreAsset(
       id,
       'number_taken_since',
     )
+    // §6.5 part 6: truck 1024 came back beside its own copy.
+    await assertVinAvailable(tx, 'truck', truck.vin, id)
     await tx.truck.update({ where: { id }, data: { deletedAt: null } })
     await openFirstPeriod(tx, organizationId, truck.companyId, { truckId: id })
     return
@@ -1002,7 +1120,7 @@ export async function restoreAsset(
   if (kind === 'trailer') {
     const trailer = await tx.trailer.findUnique({
       where: { id },
-      select: { companyId: true, unitNumber: true },
+      select: { companyId: true, unitNumber: true, vin: true },
     })
     if (!trailer) throw new ReferenceError('not_found')
     await assertUnitAvailable(
@@ -1013,6 +1131,7 @@ export async function restoreAsset(
       id,
       'number_taken_since',
     )
+    await assertVinAvailable(tx, 'trailer', trailer.vin, id)
     await tx.trailer.update({ where: { id }, data: { deletedAt: null } })
     await openFirstPeriod(tx, organizationId, trailer.companyId, {
       trailerId: id,

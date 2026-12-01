@@ -51,7 +51,15 @@ interface Props {
    * confirmation modal (clickable audit, 2026-11-17).
    */
   retireAction?: () => Promise<void>
-  restoreAction: () => Promise<void>
+  /**
+   * Returns its refusal as state (§6.5 part 6, v11.61): a number taken since,
+   * or a VIN another live unit carries, is a sentence under the button, never
+   * the error page.
+   */
+  restoreAction: (
+    previous: RecordFormState,
+    formData: FormData,
+  ) => Promise<RecordFormState>
   labels: {
     transfer: string
     transferTitle: string
@@ -91,6 +99,11 @@ export function AssetActions({
     transferAction,
     RECORD_FORM_INITIAL,
   )
+  const [restoreState, restoreFormAction, restoring] = useActionState(
+    restoreAction,
+    RECORD_FORM_INITIAL,
+  )
+  const error = isRetired ? restoreState.error : state.error
 
   return (
     <section className="mt-z6 max-w-[520px] border-t border-border pt-z4">
@@ -103,8 +116,8 @@ export function AssetActions({
 
       <div className="mt-z3 flex items-center gap-z2">
         {isRetired ? (
-          <form action={restoreAction}>
-            <Button type="submit" variant="secondary">
+          <form action={restoreFormAction}>
+            <Button type="submit" variant="secondary" disabled={restoring}>
               {labels.restore}
             </Button>
           </form>
@@ -224,9 +237,9 @@ export function AssetActions({
         </div>
       </Modal>
 
-      {state.error ? (
+      {error ? (
         <p role="alert" className="mt-z3 text-base text-danger">
-          {state.error}
+          {error}
         </p>
       ) : null}
     </section>

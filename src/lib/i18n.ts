@@ -1277,6 +1277,10 @@ const en = {
   'ref.error.sameAuthority': 'It already works under that authority.',
   'ref.error.doubleOpen':
     'That asset already has an open period. Reload and try again.',
+  'ref.error.numberTaken':
+    'That authority already has a live unit with this number. Renumber one of them, or remove the duplicate, before moving it.',
+  'ref.error.vinTaken':
+    'This VIN is already on another live unit. Open that one and transfer it instead of keeping a second:',
 
   'fleet.status.AVAILABLE': 'Available',
   'fleet.status.automatic': 'Automatic (from the loads)',
@@ -4893,6 +4897,10 @@ const ru: Dictionary = {
   'ref.error.sameAuthority': 'Уже работает под этим перевозчиком.',
   'ref.error.doubleOpen':
     'У этого объекта уже есть открытый период. Обновите страницу и повторите.',
+  'ref.error.numberTaken':
+    'У этого перевозчика уже есть действующий объект с таким номером. Перед переводом измените номер одного из них или удалите дубликат.',
+  'ref.error.vinTaken':
+    'Этот VIN уже указан у другого действующего объекта. Откройте его и переведите, а не держите второй:',
 
   'fleet.status.AVAILABLE': 'Свободен',
   'fleet.status.automatic': 'Автоматически (по рейсам)',

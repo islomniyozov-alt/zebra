@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { createPrismaClient } from '@/lib/db'
 import { LOAD_WRITE_TIMEOUT_MS } from '@/lib/loads'
 import { findAuthorityDrift } from '@/lib/asset-transfer'
+import { findDuplicateVins } from '@/lib/fleet'
 import { findFactoringDrift } from '@/lib/factoring'
 import { findPaymentDrift } from '@/lib/payments'
 import { findBillingStatusDrift } from '@/lib/billing-status'
@@ -143,6 +144,27 @@ describe('an asset agrees with its own history', () => {
 ` +
         'If an integration run is in flight against this branch, these are its ' +
         'live fixtures rather than drift. Re-run when it finishes.',
+    ).toEqual([])
+  })
+})
+
+describe('a VIN names one live unit of its kind', () => {
+  // TMS §6.5 part 6 (v11.61). Truck 1024 on dev was two live rows with one
+  // VIN, one under each authority, and Transfer had no way out of it. Add,
+  // Edit and Restore refuse a VIN another live unit carries
+  // (`assertVinAvailable`); no index stands behind that, so this is the
+  // backstop, and `scripts/repair-duplicate-vins.ts` is the way to zero.
+  it('no VIN is carried by two live trucks, or by two live trailers', async () => {
+    const duplicates = await acrossEveryOrg((tx) => findDuplicateVins(tx))
+    expect(
+      duplicates,
+      `${JSON.stringify(duplicates, null, 2)}
+
+` +
+        'Each entry is one vehicle on two live rows. Preview the repair with ' +
+        '`npx tsx -r dotenv/config scripts/repair-duplicate-vins.ts`. ' +
+        'If an integration run is in flight against this branch, these may be ' +
+        'its live fixtures. Re-run when it finishes.',
     ).toEqual([])
   })
 })

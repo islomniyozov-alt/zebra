@@ -40,8 +40,9 @@ export async function rememberAuthority(companyId: string): Promise<void> {
  */
 export function toFormState(error: unknown, t: Translate): RecordFormState {
   if (error instanceof ReferenceError) {
+    const sentence = t(REFERENCE_ERROR_KEYS[error.code])
     return {
-      error: t(REFERENCE_ERROR_KEYS[error.code]),
+      error: error.detail ? `${sentence} ${error.detail}` : sentence,
       field: error.field ?? null,
     }
   }
@@ -51,7 +52,9 @@ export function toFormState(error: unknown, t: Translate): RecordFormState {
         ? 'ref.error.sameAuthority'
         : error.code === 'double_open'
           ? 'ref.error.doubleOpen'
-          : 'ref.error.notFound'
+          : error.code === 'number_taken'
+            ? 'ref.error.numberTaken'
+            : 'ref.error.notFound'
     return { error: t(key), field: null }
   }
   throw error

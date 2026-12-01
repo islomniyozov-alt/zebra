@@ -23,6 +23,11 @@ export type ReferenceFailure =
   | 'invalid_authority'
   /** Restoring a removed asset whose number a live one has since taken. */
   | 'number_taken_since'
+  /**
+   * A VIN another live unit of the same kind already carries (§6.5 part 6,
+   * v11.61). `detail` names that unit and its authority.
+   */
+  | 'vin_taken'
   /** Pairing a driver with a truck that runs under a different authority. */
   | 'truck_other_authority'
   /** One person named in both seats of a team load (item 8). */
@@ -94,16 +99,27 @@ export class ReferenceError extends Error {
   readonly field: string | undefined
   /** Filled for `duplicate_deleted`, so the interface can offer a restore. */
   readonly conflictId: string | undefined
+  /**
+   * Data the sentence ends with — a unit number and an authority's name,
+   * the same in every language — appended after the translated message.
+   */
+  readonly detail: string | undefined
 
   constructor(
     code: ReferenceFailure,
-    options: { field?: string; conflictId?: string; message?: string } = {},
+    options: {
+      field?: string
+      conflictId?: string
+      message?: string
+      detail?: string
+    } = {},
   ) {
     super(options.message ?? code)
     this.name = 'ReferenceError'
     this.code = code
     this.field = options.field
     this.conflictId = options.conflictId
+    this.detail = options.detail
   }
 }
 
@@ -115,6 +131,7 @@ export const REFERENCE_ERROR_KEYS: Record<ReferenceFailure, MessageKey> = {
   invalid_year: 'ref.error.invalidYear',
   invalid_authority: 'ref.error.invalidAuthority',
   number_taken_since: 'ref.error.numberTakenSince',
+  vin_taken: 'ref.error.vinTaken',
   truck_other_authority: 'ref.error.truckOtherAuthority',
   same_driver_twice: 'ref.error.sameDriverTwice',
   closed_history_payment_type: 'ref.error.closedHistoryPaymentType',

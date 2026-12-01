@@ -153,7 +153,12 @@ export async function currentAuthority(
   return open ? { companyId: open.companyId, since: open.effectiveFrom } : null
 }
 
-export type TransferFailure = 'not_found' | 'same_authority' | 'double_open'
+export type TransferFailure =
+  | 'not_found'
+  | 'same_authority'
+  | 'double_open'
+  /** The target authority already has a live unit with this number (§6.5 part 6). */
+  | 'number_taken'
 
 export class TransferError extends Error {
   readonly code: TransferFailure
@@ -200,16 +205,31 @@ export async function transferAsset(
   toCompanyId: string,
   options: { reason?: string | null; byUserId?: string | null } = {},
 ): Promise<TransferResult> {
-  const asset =
+  const asset: {
+    id: string
+    companyId: string
+    deletedAt: Date | null
+    unitNumber?: string
+  } | null =
     kind === 'truck'
       ? await tx.truck.findUnique({
           where: { id },
-          select: { id: true, companyId: true, deletedAt: true },
+          select: {
+            id: true,
+            companyId: true,
+            deletedAt: true,
+            unitNumber: true,
+          },
         })
       : kind === 'trailer'
         ? await tx.trailer.findUnique({
             where: { id },
-            select: { id: true, companyId: true, deletedAt: true },
+            select: {
+              id: true,
+              companyId: true,
+              deletedAt: true,
+              unitNumber: true,
+            },
           })
         : await tx.driver.findUnique({
             where: { id },
@@ -222,6 +242,28 @@ export async function transferAsset(
     // transfer that reported success would leave a closed period and an
     // identical open one, which reads as a real move to anyone auditing it.
     throw new TransferError('same_authority')
+  }
+
+  // ── A NUMBER THE TARGET ALREADY HOLDS IS REFUSED BEFORE ANY WRITE ───────
+  //
+  // §6.5 part 6 (v11.61). Truck 1024 on dev: RAM's original was restored while
+  // a copy with the same VIN and number lived under Dolphins, and moving it
+  // there broke `truck_unit_per_company` on the companyId write below. The
+  // P2002 was not a TransferError, so the page threw. Asked first, because a
+  // failed statement poisons the transaction and nothing could explain it
+  // afterwards. The catch around the write stays as the backstop for a race.
+  if (asset.unitNumber !== undefined) {
+    const where = {
+      companyId: toCompanyId,
+      unitNumber: asset.unitNumber,
+      deletedAt: null,
+      id: { not: id },
+    }
+    const holder =
+      kind === 'truck'
+        ? await tx.truck.findFirst({ where, select: { id: true } })
+        : await tx.trailer.findFirst({ where, select: { id: true } })
+    if (holder) throw new TransferError('number_taken')
   }
 
   const at = new Date()
@@ -259,12 +301,26 @@ export async function transferAsset(
   // The one legitimate `companyId` write in the codebase. No inline disable
   // needed — this whole FILE is the exemption, which is the point: the rule
   // is off here because there is nothing else here.
-  if (kind === 'truck') {
-    await tx.truck.update({ where: { id }, data: { companyId: toCompanyId } })
-  } else if (kind === 'trailer') {
-    await tx.trailer.update({ where: { id }, data: { companyId: toCompanyId } })
-  } else {
-    await tx.driver.update({ where: { id }, data: { companyId: toCompanyId } })
+  //
+  // A unique violation here is the number check above losing a race. It is a
+  // refusal in words, never the error page (§6.5 part 6).
+  try {
+    if (kind === 'truck') {
+      await tx.truck.update({ where: { id }, data: { companyId: toCompanyId } })
+    } else if (kind === 'trailer') {
+      await tx.trailer.update({
+        where: { id },
+        data: { companyId: toCompanyId },
+      })
+    } else {
+      await tx.driver.update({
+        where: { id },
+        data: { companyId: toCompanyId },
+      })
+    }
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new TransferError('number_taken')
+    throw error
   }
 
   return {

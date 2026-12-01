@@ -62,13 +62,26 @@ export async function retireAssetAction(
   revalidatePath(`${PATHS[kind]}/${id}`)
 }
 
+/**
+ * Restore answers in words when it refuses (§6.5 part 6, v11.61): a number
+ * another unit has taken since, or a VIN another live unit carries. It used to
+ * return nothing, so either refusal reached the error page.
+ */
 export async function restoreAssetAction(
   kind: FleetKind,
   id: string,
-): Promise<void> {
-  await withCurrentOrg('update', kind, (tx, session) =>
-    restoreAsset(tx, kind, id, session.organizationId),
-  )
+  _previous: RecordFormState,
+  _formData: FormData,
+): Promise<RecordFormState> {
+  const { t } = await getLocaleContext()
+  try {
+    await withCurrentOrg('update', kind, (tx, session) =>
+      restoreAsset(tx, kind, id, session.organizationId),
+    )
+  } catch (error) {
+    return toFormState(error, t)
+  }
   revalidatePath(PATHS[kind])
   revalidatePath(`${PATHS[kind]}/${id}`)
+  return { error: null, field: null }
 }

@@ -113,6 +113,11 @@ const INSPECTION_READERS = [
   // `BEGIN TRANSACTION READ ONLY`, which is Postgres refusing a write rather
   // than this list trusting the author.
   'uat-production-read.mjs',
+  // ADDED 2026-12-01, read-only (§6.5 part 6). Every VIN on two or more live
+  // trucks or trailers, by unit and authority — truck 1024 was one. The
+  // production line Islom runs, proven on dev first; inside
+  // `BEGIN TRANSACTION READ ONLY`.
+  'duplicate-vins-read.mjs',
   // ADDED 2026-10-05, read-only. A production walk found drivers entered twice
   // under one authority — the same person with two rows, two statement series and
   // one truck. Which row to keep is decided by which carries the money, so this
@@ -621,6 +626,11 @@ const RULING_SCRIPTS = [
   // trucks become removed. Preview by default, `--write` to act, `--production`
   // guarded through `assertTenancy`; the rule is `src/lib/truck-retirement.ts`.
   'remove-datatruck-inactive-trucks.ts',
+  // §6.5 part 6, owner's ruling 2026-12-01: one VIN, one live unit. Preview by
+  // default, `--write` to act, `--production` guarded through `assertTenancy`;
+  // keeps the unit with history and removes the rest. The rule is
+  // `src/lib/vin-repair.ts`.
+  'repair-duplicate-vins.ts',
 ]
 
 const ALLOWED = [
