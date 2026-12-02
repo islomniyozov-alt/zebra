@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { retryingClient } from '../retrying-client'
 import { withOrg, type TxClient } from '@/lib/tenancy'
+import { LOAD_WRITE_TIMEOUT_MS } from '@/lib/loads'
 import { readCarryOverFloor } from '@/lib/payroll-cutover'
 import { approveSettlement } from '@/lib/settlements'
 import type { PrismaClient } from '@/generated/prisma/client'
@@ -31,6 +32,7 @@ const REFUSED = /Imported from Datatruck — history, not editable/
 const inOrg = <T>(fn: (tx: TxClient) => Promise<T>): Promise<T> =>
   withOrg(organizationId, fn, {
     attribution: { userId, ip: null, userAgent: 'payroll-import.test' },
+    timeoutMs: LOAD_WRITE_TIMEOUT_MS,
   })
 
 async function orgWithCompany(label: string) {
