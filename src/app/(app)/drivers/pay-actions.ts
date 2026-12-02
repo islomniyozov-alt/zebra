@@ -2,7 +2,9 @@
 
 import { revalidatePath } from 'next/cache'
 import { withCurrentOrg } from '@/lib/auth-context'
-import { closePayRule, saveDriverPayRule } from '@/lib/driver-pay'
+import { deletePayRule } from '@/lib/driver-pay'
+import { changePayRule } from '@/lib/pay-rule-change'
+import { payDone, payReview } from '@/lib/pay-rule-view'
 import {
   MoneyFormatError,
   parseMoneyToCents,
@@ -13,8 +15,9 @@ import { setPayTo } from '@/lib/fleet'
 import { getLocaleContext } from '@/lib/locale'
 import { toFormState } from '../_reference/shared'
 import {
-  PAY_RULE_INITIAL,
-  type PayRuleState,
+  PAY_CHANGE_INITIAL,
+  type PayChangeState,
+  type PayDeleteState,
   type PayToState,
 } from './pay-state'
 import type { PayRuleType } from '@/generated/prisma/client'
@@ -23,6 +26,7 @@ import type { MessageKey } from '@/lib/i18n'
 // Pay rules are `driver.pay` writes, which OWNER, ADMIN, MANAGER and
 // ACCOUNTING hold (MANAGER since 2026-11-23, TMS v11.51) — a DISPATCHER
 // never sees the number at all. permissions.ts decides that; this asks.
+// Each action reads the form, calls one function, and revalidates.
 
 const ERRORS: Record<string, MessageKey> = {
   driver_not_found: 'payRule.error.driverNotFound',
@@ -31,17 +35,25 @@ const ERRORS: Record<string, MessageKey> = {
   bad_per_mile: 'payRule.error.badPerMile',
   bad_flat: 'payRule.error.badFlat',
   bad_dates: 'payRule.error.badDates',
-  overlaps: 'payRule.error.overlaps',
 }
 
 const text = (formData: FormData, key: string) =>
   String(formData.get(key) ?? '').trim()
 
-export async function savePayRuleAction(
+const refused = (error: MessageKey): PayChangeState => ({
+  ...PAY_CHANGE_INITIAL,
+  error,
+})
+
+/**
+ * Change (TMS §6.4 part 2 v11.63). Without `confirm` it returns the
+ * confirmation and writes nothing; with it, it writes and recalculates.
+ */
+export async function changePayRuleAction(
   driverId: string,
-  _previous: PayRuleState,
+  _previous: PayChangeState,
   formData: FormData,
-): Promise<PayRuleState> {
+): Promise<PayChangeState> {
   const type = text(formData, 'type') as PayRuleType
 
   let percentBps: number | null = null
@@ -60,65 +72,70 @@ export async function savePayRuleAction(
     }
   } catch (error) {
     if (!(error instanceof MoneyFormatError)) throw error
-    return {
-      error:
-        type === 'PER_MILE'
-          ? 'payRule.error.badPerMile'
-          : type === 'FLAT_PER_LOAD'
-            ? 'payRule.error.badFlat'
-            : 'payRule.error.badPercent',
-      savedId: null,
-    }
+    return refused(
+      type === 'PER_MILE'
+        ? 'payRule.error.badPerMile'
+        : type === 'FLAT_PER_LOAD'
+          ? 'payRule.error.badFlat'
+          : 'payRule.error.badPercent',
+    )
   }
 
   const from = normalizeTypedDate(text(formData, 'effectiveFrom'))
-  if (!from) return { error: 'payRule.error.badDates', savedId: null }
+  if (!from) return refused('payRule.error.badDates')
 
-  const toTyped = text(formData, 'effectiveTo')
-  const to = toTyped === '' ? null : normalizeTypedDate(toTyped)
-  if (toTyped !== '' && !to) {
-    return { error: 'payRule.error.badDates', savedId: null }
+  const input = {
+    type,
+    percentBps,
+    perMileCents,
+    flatCents,
+    effectiveFrom: utcMidnight(from),
+    notes: text(formData, 'notes'),
+  }
+  const confirm = text(formData, 'confirm') === '1'
+  const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
+    changePayRule(tx, driverId, input, { confirm }),
+  )
+  if (!outcome.ok) {
+    return refused(ERRORS[outcome.reason] ?? 'payRule.error.driverNotFound')
   }
 
-  const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
-    saveDriverPayRule(tx, driverId, {
-      type,
-      percentBps,
-      perMileCents,
-      flatCents,
-      effectiveFrom: utcMidnight(from),
-      effectiveTo: to ? utcMidnight(to) : null,
-      notes: text(formData, 'notes'),
-    }),
-  )
-
-  if (!outcome.ok) {
+  const { t, locale } = await getLocaleContext()
+  if (!outcome.applied) {
     return {
-      error: ERRORS[outcome.reason] ?? 'payRule.error.driverNotFound',
-      savedId: null,
+      ...PAY_CHANGE_INITIAL,
+      review: payReview(input, outcome.preview, t, locale),
     }
   }
-
   revalidatePath(`/drivers/${driverId}`)
-  return { ...PAY_RULE_INITIAL, savedId: outcome.ruleId }
+  for (const batch of outcome.preview.batches) {
+    revalidatePath(`/settlements/batches/${batch.batchId}`)
+  }
+  return {
+    ...PAY_CHANGE_INITIAL,
+    done: payDone(input, outcome.preview, t, locale),
+  }
 }
 
-export async function closePayRuleAction(
+/** Delete a rule no statement used (v11.63); any other is refused in words. */
+export async function deletePayRuleAction(
   driverId: string,
   ruleId: string,
-  _previous: PayRuleState,
-  formData: FormData,
-): Promise<PayRuleState> {
-  const typed = normalizeTypedDate(text(formData, 'effectiveTo'))
-  if (!typed) return { error: 'payRule.error.badDates', savedId: null }
-
+  _previous: PayDeleteState,
+): Promise<PayDeleteState> {
   const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
-    closePayRule(tx, ruleId, utcMidnight(typed)),
+    deletePayRule(tx, driverId, ruleId),
   )
-  if (!outcome.ok) return { error: 'payRule.error.badDates', savedId: null }
-
+  if (!outcome.ok) {
+    return {
+      error:
+        outcome.reason === 'used'
+          ? 'payRule.error.used'
+          : 'payRule.error.notFound',
+    }
+  }
   revalidatePath(`/drivers/${driverId}`)
-  return { ...PAY_RULE_INITIAL, savedId: ruleId }
+  return { error: null }
 }
 
 /**

@@ -8,7 +8,7 @@ import { setLoadRate } from '@/lib/rates'
 import { readyToInvoice } from '@/lib/invoices'
 import { renderSettlementPdf } from '@/lib/settlement-pdf'
 import { settlementPdfLines } from '@/lib/settlement-view'
-import { closePayRule, ruleInForce, saveDriverPayRule } from '@/lib/driver-pay'
+import { ruleInForce, saveDriverPayRule } from '@/lib/driver-pay'
 import {
   addSettlementLine,
   approveSettlement,
@@ -359,7 +359,8 @@ describe("the driver's sheet dates, frozen on the line", () => {
 })
 
 describe('the pay rule on file', () => {
-  it('refuses a rule that overlaps one already there', async () => {
+  it('never leaves two rules on one day, and never refuses on dates (TMS v11.63)', async () => {
+    // The 30% rule the rest of this file pays under, from 1 January.
     const first = await inOrg((tx) =>
       saveDriverPayRule(tx, driverId, {
         type: 'PERCENT_GROSS',
@@ -369,27 +370,35 @@ describe('the pay rule on file', () => {
     )
     expect(first).toMatchObject({ ok: true })
 
-    // Two rules in force on the same day means the pay for that day depends on
-    // which row is read first, and the driver finds out on Friday. A rule from
-    // the open rule's own start day is not a change (TMS v11.51) — refused.
-    const clash = await inOrg((tx) =>
-      saveDriverPayRule(tx, driverId, {
-        type: 'PERCENT_LINEHAUL',
-        percentBps: 3200,
-        effectiveFrom: new Date(Date.UTC(2026, 0, 1)),
-      }),
-    )
-    expect(clash).toMatchObject({ ok: false, reason: 'overlaps' })
-    // And so is one that started earlier and runs into it.
+    // A BACKDATE before it: v11.51 refused this as an overlap. Now it is
+    // inserted, and runs until the day before the 30% rule starts.
     const before = await inOrg((tx) =>
       saveDriverPayRule(tx, driverId, {
         type: 'PERCENT_LINEHAUL',
         percentBps: 3200,
         effectiveFrom: new Date(Date.UTC(2025, 11, 1)),
-        effectiveTo: new Date(Date.UTC(2026, 0, 15)),
       }),
     )
-    expect(before).toMatchObject({ ok: false, reason: 'overlaps' })
+    expect(before).toMatchObject({ ok: true, supersededRuleId: null })
+    const rules = await owner.driverPayRule.findMany({
+      where: { driverId },
+      orderBy: { effectiveFrom: 'asc' },
+    })
+    expect(
+      rules.map((rule) => [
+        rule.percentBps,
+        rule.effectiveFrom.toISOString(),
+        rule.effectiveTo?.toISOString() ?? null,
+      ]),
+    ).toEqual([
+      [3200, '2025-12-01T00:00:00.000Z', '2025-12-31T23:59:59.999Z'],
+      [3000, '2026-01-01T00:00:00.000Z', null],
+    ])
+    // Removed again so the file's 30% from January is the only rule: a
+    // rule no statement used may be deleted.
+    if (before.ok) {
+      await owner.driverPayRule.delete({ where: { id: before.ruleId } })
+    }
   }, 300_000)
 
   it('refuses CUSTOM before it reaches the database', async () => {
@@ -980,8 +989,8 @@ describe('§7: a mixed-rule week, and Relay revenue', () => {
         saveDriverPayRule(tx, mixed.id, {
           type: 'PER_MILE',
           perMileCents: 58,
+          // Open; the December rule below ends it on 30 November (v11.63).
           effectiveFrom: new Date(Date.UTC(2026, 0, 1)),
-          effectiveTo: new Date(Date.UTC(2026, 10, 30)),
         }),
       ),
     ).toMatchObject({ ok: true })
@@ -1061,17 +1070,10 @@ describe('§7: a mixed-rule week, and Relay revenue', () => {
     const before = await renderFor(first.settlementId)
 
     // Approve it, then give the driver a raise — the way a raise is actually
-    // recorded: close the rule that is open and open a new one after it. The
-    // November rule is untouched, which is the whole point of rules being a
-    // history rather than a setting.
+    // recorded: a Change from a date, which ends the December rule on 31
+    // December (v11.63). The November rule is untouched, which is the whole
+    // point of rules being a history rather than a setting.
     await inOrg((tx) => approveSettlement(tx, first.settlementId, userId))
-    const december = await owner.driverPayRule.findFirst({
-      where: { driverId: mixed.id, type: 'PERCENT_LINEHAUL' },
-      select: { id: true },
-    })
-    await inOrg((tx) =>
-      closePayRule(tx, december!.id, new Date(Date.UTC(2026, 11, 31))),
-    )
     expect(
       await inOrg((tx) =>
         saveDriverPayRule(tx, mixed.id, {

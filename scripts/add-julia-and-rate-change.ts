@@ -1,7 +1,7 @@
 import { neonConfig } from '@neondatabase/serverless'
 import { createPrismaClient } from '@/lib/db'
 import { createDriver } from '@/lib/fleet'
-import { closePayRule, saveDriverPayRule } from '@/lib/driver-pay'
+import { saveDriverPayRule } from '@/lib/driver-pay'
 import { assertTenancy } from './datatruck-tenancy'
 
 // ---------------------------------------------------------------------------
@@ -239,10 +239,11 @@ async function main(): Promise<void> {
             )
           }
           if (open.length === 1) {
-            const closed = await closePayRule(tx, open[0]!.id, OLD_RATE_TO)
-            if (!closed.ok) throw new Error('closing the old rule was refused')
+            // TMS v11.63: `saveDriverPayRule` below trims the open rule to
+            // the end of the day before (OLD_RATE_TO) in the same write, so
+            // there is no separate close any more. Ran 2026-09-24 with one.
             done.push(
-              `${MCKANE.lastName} ${(open[0]!.percentBps ?? 0) / 100}% closed at ${day(OLD_RATE_TO)}`,
+              `${MCKANE.lastName} ${(open[0]!.percentBps ?? 0) / 100}% ends ${day(OLD_RATE_TO)} with the change below`,
             )
           } else {
             skipped.push(`${MCKANE.lastName} has no open rule to close`)

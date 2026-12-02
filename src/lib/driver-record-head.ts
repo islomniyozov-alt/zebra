@@ -8,7 +8,7 @@ import type { TenantReader } from './tenancy'
 import { asDate, asNumber } from './sql-json'
 import { shapeRecords, type ComplianceRow } from './compliance'
 import { shapeInspections, type InspectionRow } from './inspections'
-import { ruleInForce, type PayRuleRow } from './driver-pay'
+import { payRuleRowsFrom, payRulesSql, type PayRuleRow } from './driver-pay'
 import {
   dispatchFactsFrom,
   dispatchFactsSql,
@@ -183,11 +183,7 @@ export async function readDriverRecordHead(
        WHERE t."companyId" = (SELECT "companyId" FROM me)
          AND t."deletedAt" IS NULL AND t.status::text <> 'SOLD'
     ),
-    pay_rules AS (
-      SELECT r.id, r.type::text AS type, r."percentBps", r."perMileCents",
-             r."flatCents", r."effectiveFrom", r."effectiveTo", r.notes
-        FROM "DriverPayRule" r WHERE r."driverId" = ${id}
-    ),
+    pay_rules AS (${payRulesSql(Prisma.sql`${id}`)}),
     deductions AS (
       SELECT r.*, r.type AS type_order FROM "RecurringDeduction" r
        WHERE r."driverId" = ${id}
@@ -348,13 +344,7 @@ export async function readDriverRecordHead(
 
   const driver = withDates<Driver>(row.driver, DATE_FIELDS.Driver)
 
-  const rules = row.pay_rules.map((rule) =>
-    withDates<Omit<PayRuleRow, 'isCurrent'>>(rule, [
-      'effectiveFrom',
-      'effectiveTo',
-    ]),
-  )
-  const current = ruleInForce(rules, input.now)
+  const payRules = payRuleRowsFrom(row.pay_rules, input.now)
 
   const strip = (value: Json, ...keys: string[]) => {
     const out = { ...value }
@@ -468,10 +458,7 @@ export async function readDriverRecordHead(
       company: { name: t.company_name as string },
     })),
     trailers: row.trailers as unknown as { id: string; unitNumber: string }[],
-    payRules: rules.map((rule) => ({
-      ...rule,
-      isCurrent: rule.id === current?.id,
-    })),
+    payRules,
     deductions: row.deductions.map((d) =>
       withDates<RecurringDeduction>(
         strip(d, 'type_order'),

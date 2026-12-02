@@ -64,14 +64,15 @@ import type { ComplianceType } from '@/generated/prisma/client'
 import { CdlReader } from './CdlReader'
 import { MedicalCertUpload } from '../../safety/MedicalCertUpload'
 import { medLabels } from '../../safety/med-labels'
-import { bpsToInput, formatCents } from '@/lib/money'
+import { formatCents } from '@/lib/money'
 import { DriverMainForm, type DriverMainSection } from './DriverMainForm'
 import { DriverPhoto } from './DriverPhoto'
 import { photoOf, tenureOf } from '@/lib/driver-main'
 import { DRIVER_KINDS } from '@/lib/driver-kind'
 import { AssetActions } from '../../_reference/AssetActions'
 import { updateDriverAction } from '../actions'
-import { PayRules, type PayRuleRowView } from './PayRules'
+import { PayRules } from './PayRules'
+import { payHistory, paySummary } from '@/lib/pay-rule-view'
 import { Deductions, type DeductionRowView } from './Deductions'
 import { OpeningBalances, type OpeningRowView } from './OpeningBalances'
 
@@ -419,25 +420,10 @@ export default async function EditDriverPage({
           .replace('{percent}', String(onTimeRate.percent))
           .replace('{counted}', String(onTimeRate.counted))
 
-  // The figure each rule turns on, rendered from its own integer column — bps
-  // for percentages, cents for the other two. Never from a float.
-  const payRuleViews: PayRuleRowView[] = payRules.map((rule) => ({
-    id: rule.id,
-    type: rule.type,
-    typeLabel: t(`payRule.${rule.type}` as MessageKey),
-    figure:
-      rule.percentBps !== null
-        ? `${bpsToInput(rule.percentBps)}%`
-        : rule.perMileCents !== null
-          ? `${formatCents(rule.perMileCents, locale)} / mi`
-          : rule.flatCents !== null
-            ? formatCents(rule.flatCents, locale)
-            : '—',
-    from: day(rule.effectiveFrom) ?? '—',
-    to: day(rule.effectiveTo),
-    isCurrent: rule.isCurrent,
-    notes: rule.notes,
-  }))
+  // §6.4 part 2 v11.63 — the one line and History, in words from the rules'
+  // own integer columns (pay-rule-view.ts). "Current" came from today.
+  const paySummaryLine = paySummary(payRules, t, locale)
+  const payHistoryRows = payHistory(payRules, t, locale)
 
   // ── THE FIGURE EACH DEDUCTION TURNS ON, FROM ITS OWN CENTS COLUMN ───────
   //
@@ -482,7 +468,8 @@ export default async function EditDriverPage({
     'payRule.error.badPerMile',
     'payRule.error.badFlat',
     'payRule.error.badDates',
-    'payRule.error.overlaps',
+    'payRule.error.used',
+    'payRule.error.notFound',
     'deduction.error.driverNotFound',
     'deduction.error.unknownType',
     'deduction.error.badAmount',
@@ -1188,7 +1175,8 @@ export default async function EditDriverPage({
           <div className="mt-z4 max-w-[860px]">
             <PayRules
               driverId={id}
-              rules={payRuleViews}
+              summary={paySummaryLine}
+              history={payHistoryRows}
               types={PAY_RULE_TYPES.map((type) => ({
                 value: type,
                 label: t(`payRule.${type}` as MessageKey),
@@ -1197,23 +1185,25 @@ export default async function EditDriverPage({
               translate={translate}
               labels={{
                 title: t('payRule.title'),
-                hint: t('payRule.hint'),
-                add: maySetPay ? t('payRule.add') : t('payRule.title'),
+                none: t('payRule.none'),
+                change: t('payRule.change'),
+                history: t('payRule.history'),
                 type: t('payRule.type'),
                 percent: t('payRule.percent'),
                 perMile: t('payRule.perMile'),
                 flat: t('payRule.flat'),
-                from: t('payRule.from'),
-                to: t('payRule.to'),
-                toHint: t('payRule.toHint'),
-                open: t('payRule.open'),
+                effectiveFrom: t('payRule.effectiveFrom'),
+                effectiveFromHint: t('payRule.effectiveFromHint'),
                 notes: t('payRule.notes'),
-                save: t('payRule.save'),
-                close: t('payRule.close'),
-                closeHint: t('payRule.closeHint'),
-                none: t('payRule.none'),
+                review: t('payRule.review'),
+                reviewTitle: t('payRule.review.title'),
+                batches: t('payRule.review.batches'),
+                confirm: t('payRule.confirm'),
+                cancel: t('payRule.cancel'),
                 grossHint: t('payRule.grossHint'),
                 linehaulHint: t('payRule.linehaulHint'),
+                delete: t('payRule.delete'),
+                deleteHint: t('payRule.deleteHint'),
               }}
               readOnly={!maySetPay}
             />

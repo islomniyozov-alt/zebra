@@ -1,6 +1,7 @@
-import type { PayRuleType, Prisma } from '@/generated/prisma/client'
+import { Prisma, type PayRuleType } from '@/generated/prisma/client'
 import type { TxClient } from './tenancy'
 import { percentOfCents } from './money'
+import { asDate } from './sql-json'
 
 // ---------------------------------------------------------------------------
 // WHAT A DRIVER IS OWED FOR A LOAD (Phase 3 §5 step 6).
@@ -266,6 +267,21 @@ export function readSnapshot(
 }
 
 // --- the rules on file ------------------------------------------------------
+//
+// A DRIVER'S PAY IS A TIMELINE, AND A CHANGE IS AN INSERT INTO IT (TMS §6.4
+// part 2 v11.63, owner's ruling 2026-12-02). "From this date, pay this" is
+// the only write there is:
+//
+//   - the rule running into that date is trimmed to the END of the day before;
+//   - a rule starting that same day is replaced — removed when no statement
+//     used it, else ended before it began, so History still shows it;
+//   - the new rule runs until the day before the next later rule, or open.
+//
+// So a Change can never leave two rules on one day, and there is nothing to
+// refuse. v11.51 refused a rule starting on or before the open rule's start
+// ("already set" on a backdate) and offered a manual Close beside the form;
+// both are gone, and `tests/integration/pay-rule-change.test.ts` holds the
+// three bugs they produced.
 
 export type SaveRuleFailure =
   | 'driver_not_found'
@@ -274,27 +290,182 @@ export type SaveRuleFailure =
   | 'bad_per_mile'
   | 'bad_flat'
   | 'bad_dates'
-  | 'overlaps'
-
-export type SaveRuleResult =
-  | {
-      ok: true
-      ruleId: string
-      /** The open rule this one replaced, closed the day before; or null. */
-      supersededRuleId: string | null
-    }
-  | { ok: false; reason: SaveRuleFailure }
 
 export interface SaveRuleInput {
   type: PayRuleType
   percentBps?: number | null
   perMileCents?: number | null
   flatCents?: number | null
+  /** Any day, past included. Read as that UTC day. */
   effectiveFrom: Date
-  effectiveTo?: Date | null
   notes?: string | null
 }
 
+export interface RuleFigures {
+  percentBps: number | null
+  perMileCents: number | null
+  flatCents: number | null
+}
+
+/**
+ * The figure a type needs, and only that one. The others are cleared rather
+ * than left behind — a stale percentBps on a PER_MILE rule is a number that
+ * will eventually be read by something.
+ */
+export function ruleFigures(
+  input: SaveRuleInput,
+): { ok: true; figures: RuleFigures } | { ok: false; reason: SaveRuleFailure } {
+  if (!isConcretePayRule(input.type)) {
+    return { ok: false, reason: 'custom_unsupported' }
+  }
+  const figures: RuleFigures = {
+    percentBps: null,
+    perMileCents: null,
+    flatCents: null,
+  }
+  if (input.type === 'PERCENT_GROSS' || input.type === 'PERCENT_LINEHAUL') {
+    const bps = input.percentBps
+    // 100% of gross to the driver leaves the carrier the fuel bill. It is
+    // refused as an obvious keying error; 0 is refused because a rule that
+    // pays nothing is a rule somebody forgot to finish.
+    if (bps === null || bps === undefined || bps <= 0 || bps > 10_000) {
+      return { ok: false, reason: 'bad_percent' }
+    }
+    figures.percentBps = bps
+  }
+  if (input.type === 'PER_MILE') {
+    const cents = input.perMileCents
+    if (cents === null || cents === undefined || cents <= 0) {
+      return { ok: false, reason: 'bad_per_mile' }
+    }
+    figures.perMileCents = cents
+  }
+  if (input.type === 'FLAT_PER_LOAD') {
+    const cents = input.flatCents
+    if (cents === null || cents === undefined || cents <= 0) {
+      return { ok: false, reason: 'bad_flat' }
+    }
+    figures.flatCents = cents
+  }
+  return { ok: true, figures }
+}
+
+const DAY = 86_400_000
+
+/** Midnight UTC of the day `at` falls on. */
+export function startOfUtcDay(at: Date): Date {
+  return new Date(Math.floor(at.getTime() / DAY) * DAY)
+}
+
+/** The last millisecond of a UTC day — where a rule's last day ends. */
+export function endOfUtcDay(day: Date): Date {
+  return new Date(startOfUtcDay(day).getTime() + DAY - 1)
+}
+
+export interface RuleSpan {
+  id: string
+  effectiveFrom: Date
+  effectiveTo: Date | null
+}
+
+export interface ChangePlan {
+  /** The new rule's first day, midnight UTC. */
+  from: Date
+  /** Rules running into `from`: each ends at the end of the day before. */
+  trim: string[]
+  /** Rules starting on `from`'s day: replaced by the new one. */
+  replace: string[]
+  /** The next later rule, which bounds the new one; or null. */
+  nextId: string | null
+  /** Where the new rule ends: the day before `nextId` starts, else open. */
+  effectiveTo: Date | null
+}
+
+/**
+ * Where a rule from `effectiveFrom` goes in the timeline, pure. By DAY: a rule
+ * an importer wrote at 05:00 starts on its day like every other.
+ */
+export function planChange(
+  rules: readonly RuleSpan[],
+  effectiveFrom: Date,
+): ChangePlan {
+  const from = startOfUtcDay(effectiveFrom)
+  const at = from.getTime()
+  const trim: string[] = []
+  const replace: string[] = []
+  let next: RuleSpan | null = null
+  for (const rule of rules) {
+    const start = startOfUtcDay(rule.effectiveFrom).getTime()
+    if (start === at) {
+      replace.push(rule.id)
+    } else if (start < at) {
+      // A rule that ended before its own start (one replaced earlier) runs
+      // into nothing; neither does one that ended before this day.
+      const end = rule.effectiveTo?.getTime() ?? Infinity
+      if (end >= at && end >= rule.effectiveFrom.getTime()) trim.push(rule.id)
+    } else if (
+      next === null ||
+      start < startOfUtcDay(next.effectiveFrom).getTime()
+    ) {
+      next = rule
+    }
+  }
+  return {
+    from,
+    trim,
+    replace,
+    nextId: next?.id ?? null,
+    effectiveTo: next
+      ? new Date(startOfUtcDay(next.effectiveFrom).getTime() - 1)
+      : null,
+  }
+}
+
+/**
+ * EVER USED BY A STATEMENT, as one SQL predicate on a `DriverPayRule` alias.
+ * Every line the engine writes carries the rule it was paid under in
+ * `payRuleSnapshot.ruleId` — the load lines, the older settlement lines, and
+ * the statement's own column — whatever the statement's status. The History
+ * read and `deletePayRule` both send this text, so "may this be deleted" is
+ * answered one way.
+ */
+export function payRuleUsedSql(alias: string): Prisma.Sql {
+  const r = Prisma.raw(`"${alias.replace(/[^a-z_]/gi, '')}"`)
+  return Prisma.sql`(
+    EXISTS (SELECT 1 FROM "SettlementLoadLine" l
+             WHERE l."driverId" = ${r}."driverId"
+               AND l."payRuleSnapshot"->>'ruleId' = ${r}.id)
+    OR EXISTS (SELECT 1 FROM "SettlementLine" sl
+                 JOIN "Settlement" s ON s.id = sl."settlementId"
+                WHERE s."driverId" = ${r}."driverId"
+                  AND sl."payRuleSnapshot"->>'ruleId' = ${r}.id)
+    OR EXISTS (SELECT 1 FROM "Settlement" s
+                WHERE s."driverId" = ${r}."driverId"
+                  AND s."payRuleSnapshot"->>'ruleId' = ${r}.id))`
+}
+
+async function ruleUsed(tx: TxClient, ruleId: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ used: boolean }[]>(Prisma.sql`
+    SELECT ${payRuleUsedSql('r')} AS used
+      FROM "DriverPayRule" r WHERE r.id = ${ruleId}`)
+  return rows[0]?.used === true
+}
+
+export type SaveRuleResult =
+  | {
+      ok: true
+      ruleId: string
+      /** The rule running into the new one, trimmed to the day before; or null. */
+      supersededRuleId: string | null
+      plan: ChangePlan
+    }
+  | { ok: false; reason: SaveRuleFailure }
+
+/**
+ * Write a rule from a date, with the timeline around it, in the caller's
+ * transaction. Never refuses on dates — `planChange` decides where it goes.
+ * Every write passes through the audit extension like every other.
+ */
 export async function saveDriverPayRule(
   tx: TxClient,
   driverId: string,
@@ -306,83 +477,36 @@ export async function saveDriverPayRule(
   })
   if (!driver) return { ok: false, reason: 'driver_not_found' }
 
-  if (!isConcretePayRule(input.type)) {
-    return { ok: false, reason: 'custom_unsupported' }
-  }
-
-  // Each type needs exactly its own figure, and the others are cleared rather
-  // than left behind — a stale percentBps on a PER_MILE rule is a number that
-  // will eventually be read by something.
-  const data = {
-    percentBps: null as number | null,
-    perMileCents: null as number | null,
-    flatCents: null as number | null,
-  }
-
-  if (input.type === 'PERCENT_GROSS' || input.type === 'PERCENT_LINEHAUL') {
-    const bps = input.percentBps
-    // 100% of gross to the driver leaves the carrier the fuel bill. It is
-    // refused as an obvious keying error; 0 is refused because a rule that
-    // pays nothing is a rule somebody forgot to finish.
-    if (bps === null || bps === undefined || bps <= 0 || bps > 10_000) {
-      return { ok: false, reason: 'bad_percent' }
-    }
-    data.percentBps = bps
-  }
-
-  if (input.type === 'PER_MILE') {
-    const cents = input.perMileCents
-    if (cents === null || cents === undefined || cents <= 0) {
-      return { ok: false, reason: 'bad_per_mile' }
-    }
-    data.perMileCents = cents
-  }
-
-  if (input.type === 'FLAT_PER_LOAD') {
-    const cents = input.flatCents
-    if (cents === null || cents === undefined || cents <= 0) {
-      return { ok: false, reason: 'bad_flat' }
-    }
-    data.flatCents = cents
-  }
-
-  const from = input.effectiveFrom
-  // A RULE ENDS AT THE END OF ITS LAST DAY (TMS v11.51). Stored as midnight,
-  // a load delivered that afternoon fell outside it and inside no rule.
-  const to = input.effectiveTo ? endOfUtcDay(input.effectiveTo) : null
-  if (Number.isNaN(from.getTime())) return { ok: false, reason: 'bad_dates' }
-  if (to && to.getTime() < from.getTime()) {
+  const figures = ruleFigures(input)
+  if (!figures.ok) return figures
+  if (Number.isNaN(input.effectiveFrom.getTime())) {
     return { ok: false, reason: 'bad_dates' }
   }
 
-  // A CHANGE SUPERSEDES THE OPEN RULE (owner's ruling 2026-11-23, TMS
-  // v11.51): a rule starting after the open rule's start closes it at the end
-  // of the day before, in this same write — 90% to 88% from a date is one
-  // Save. Every other overlap is still refused: two rules in force on one day
-  // means the pay for that day depends on which row is read first.
   const existing = await tx.driverPayRule.findMany({
     where: { driverId: driver.id },
     select: { id: true, effectiveFrom: true, effectiveTo: true },
   })
-  const superseded =
-    existing.find(
-      (rule) =>
-        rule.effectiveTo === null &&
-        rule.effectiveFrom.getTime() < from.getTime(),
-    ) ?? null
-  const clashes = existing.some(
-    (rule) =>
-      rule !== superseded &&
-      rule.effectiveFrom.getTime() <= (to?.getTime() ?? Infinity) &&
-      (rule.effectiveTo?.getTime() ?? Infinity) >= from.getTime(),
-  )
-  if (clashes) return { ok: false, reason: 'overlaps' }
+  const plan = planChange(existing, input.effectiveFrom)
+  const dayBefore = new Date(plan.from.getTime() - 1)
 
-  if (superseded) {
-    await tx.driverPayRule.update({
-      where: { id: superseded.id },
-      data: { effectiveTo: new Date(from.getTime() - 1) },
+  if (plan.trim.length > 0) {
+    await tx.driverPayRule.updateMany({
+      where: { id: { in: plan.trim } },
+      data: { effectiveTo: dayBefore },
     })
+  }
+  for (const id of plan.replace) {
+    if (await ruleUsed(tx, id)) {
+      // ENDED BEFORE IT BEGAN: never in force (`ruleInForce` needs from <= at
+      // <= to), and still in History beside the statements that used it.
+      await tx.driverPayRule.update({
+        where: { id },
+        data: { effectiveTo: dayBefore },
+      })
+    } else {
+      await tx.driverPayRule.delete({ where: { id } })
+    }
   }
 
   const created = await tx.driverPayRule.create({
@@ -390,9 +514,9 @@ export async function saveDriverPayRule(
       driverId: driver.id,
       organizationId: driver.organizationId,
       type: input.type,
-      ...data,
-      effectiveFrom: from,
-      effectiveTo: to,
+      ...figures.figures,
+      effectiveFrom: plan.from,
+      effectiveTo: plan.effectiveTo,
       notes: input.notes?.trim() || null,
     },
     select: { id: true },
@@ -401,50 +525,155 @@ export async function saveDriverPayRule(
   return {
     ok: true,
     ruleId: created.id,
-    supersededRuleId: superseded?.id ?? null,
+    supersededRuleId: plan.trim[0] ?? null,
+    plan,
   }
 }
 
-/** The last millisecond of a UTC day — where a rule's last day ends. */
-export function endOfUtcDay(day: Date): Date {
-  const midnight = Date.UTC(
-    day.getUTCFullYear(),
-    day.getUTCMonth(),
-    day.getUTCDate(),
-  )
-  return new Date(midnight + 86_400_000 - 1)
-}
+export type DeleteRuleResult =
+  | { ok: true; extendedRuleId: string | null }
+  | { ok: false; reason: 'not_found' | 'used' }
 
 /**
- * Close the open rule the day before a new one starts.
- *
- * The way a raise is recorded: the old rule stops, the new one begins, and
- * every settlement already generated keeps the figure it was generated with.
+ * Delete a rule NO STATEMENT EVER USED (v11.63). One a statement used is
+ * corrected with a Change. Its days go back to the rule before it when that
+ * rule ended the day before — undoing a mistaken Change leaves no gap.
  */
-export async function closePayRule(
+export async function deletePayRule(
   tx: TxClient,
+  driverId: string,
   ruleId: string,
-  effectiveTo: Date,
-): Promise<{ ok: boolean }> {
-  const rule = await tx.driverPayRule.findFirst({
-    where: { id: ruleId },
-    select: { id: true, effectiveFrom: true },
+): Promise<DeleteRuleResult> {
+  const rules = await tx.driverPayRule.findMany({
+    where: { driverId },
+    select: { id: true, effectiveFrom: true, effectiveTo: true },
   })
-  if (!rule) return { ok: false }
-  if (effectiveTo.getTime() < rule.effectiveFrom.getTime()) return { ok: false }
+  const rule = rules.find((candidate) => candidate.id === ruleId)
+  if (!rule) return { ok: false, reason: 'not_found' }
+  if (await ruleUsed(tx, rule.id)) return { ok: false, reason: 'used' }
 
-  // The end of the day given, not its midnight (TMS v11.51).
-  await tx.driverPayRule.update({
-    where: { id: rule.id },
-    data: { effectiveTo: endOfUtcDay(effectiveTo) },
-  })
-  return { ok: true }
+  const startsAt = startOfUtcDay(rule.effectiveFrom).getTime()
+  const before =
+    rule.effectiveTo !== null &&
+    rule.effectiveTo.getTime() < rule.effectiveFrom.getTime()
+      ? null
+      : (rules.find(
+          (candidate) =>
+            candidate.id !== rule.id &&
+            candidate.effectiveTo !== null &&
+            candidate.effectiveTo.getTime() + 1 === startsAt,
+        ) ?? null)
+
+  await tx.driverPayRule.delete({ where: { id: rule.id } })
+  if (before) {
+    await tx.driverPayRule.update({
+      where: { id: before.id },
+      data: { effectiveTo: rule.effectiveTo },
+    })
+  }
+  return { ok: true, extendedRuleId: before?.id ?? null }
 }
+
+export type PayRuleStatus = 'current' | 'upcoming' | 'ended' | 'replaced'
 
 export interface PayRuleRow extends PayRule {
   notes: string | null
-  /** True where this rule covers today. */
+  createdAt: Date
+  /** Who set it — its audit CREATE row; null when no person did. */
+  createdBy: string | null
+  /** Its latest audit UPDATE, if it has one. */
+  changedAt: Date | null
+  changedBy: string | null
+  /** A statement line was paid under it, so it cannot be deleted. */
+  used: boolean
+  /** True where this rule covers today. Computed, never stored. */
   isCurrent: boolean
+  status: PayRuleStatus
+}
+
+/** Where a rule stands today. "Current" is `ruleInForce`'s answer, no other. */
+export function ruleStatus(
+  rule: RuleSpan,
+  currentId: string | null,
+  now: Date,
+): PayRuleStatus {
+  if (rule.id === currentId) return 'current'
+  if (
+    rule.effectiveTo !== null &&
+    rule.effectiveTo.getTime() < rule.effectiveFrom.getTime()
+  ) {
+    return 'replaced'
+  }
+  if (rule.effectiveFrom.getTime() > now.getTime()) return 'upcoming'
+  return 'ended'
+}
+
+/**
+ * The rules with their History facts, as ONE SQL text on a driver id. The
+ * driver page's one-statement head names it as a CTE; `payRulesFor` sends it
+ * alone. One spelling, so the two cannot disagree.
+ */
+export function payRulesSql(driverId: Prisma.Sql): Prisma.Sql {
+  const lastUpdate = Prisma.sql`
+    FROM "AuditLog" a LEFT JOIN "User" u ON u.id = a."userId"
+   WHERE a."organizationId" = r."organizationId"
+     AND a."entityType" = 'DriverPayRule' AND a."entityId" = r.id
+     AND a.action::text = 'UPDATE'
+   ORDER BY a."createdAt" DESC, a.id DESC LIMIT 1`
+  return Prisma.sql`
+    SELECT r.id, r.type::text AS type, r."percentBps", r."perMileCents",
+           r."flatCents", r."effectiveFrom", r."effectiveTo", r.notes,
+           r."createdAt",
+           (SELECT u.name FROM "AuditLog" a JOIN "User" u ON u.id = a."userId"
+             WHERE a."organizationId" = r."organizationId"
+               AND a."entityType" = 'DriverPayRule' AND a."entityId" = r.id
+               AND a.action::text = 'CREATE'
+             ORDER BY a."createdAt", a.id LIMIT 1) AS "createdBy",
+           (SELECT a."createdAt" ${lastUpdate}) AS "changedAt",
+           (SELECT u.name ${lastUpdate}) AS "changedBy",
+           ${payRuleUsedSql('r')} AS used
+      FROM "DriverPayRule" r WHERE r."driverId" = ${driverId}`
+}
+
+/** `payRulesSql`'s rows, from either transport, newest first, as rows. */
+export function payRuleRowsFrom(
+  raw: readonly Record<string, unknown>[],
+  now: Date,
+): PayRuleRow[] {
+  // `asDate`, never `new Date(text)`: inside the head's json_agg a timestamp
+  // arrives with no zone ("2026-01-01T00:00:00"), which `new Date` reads as
+  // LOCAL time — five hours late on a UTC-5 machine, caught by
+  // driver-record-head.test.ts on 2026-12-02.
+  const at = asDate
+  const num = (value: unknown): number | null =>
+    value === null || value === undefined ? null : Number(value)
+  const rules = raw
+    .map((row) => ({
+      id: String(row.id),
+      type: row.type as PayRuleType,
+      percentBps: num(row.percentBps),
+      perMileCents: num(row.perMileCents),
+      flatCents: num(row.flatCents),
+      effectiveFrom: at(row.effectiveFrom)!,
+      effectiveTo: at(row.effectiveTo),
+      notes: (row.notes as string | null) ?? null,
+      createdAt: at(row.createdAt)!,
+      createdBy: (row.createdBy as string | null) ?? null,
+      changedAt: at(row.changedAt),
+      changedBy: (row.changedBy as string | null) ?? null,
+      used: row.used === true,
+    }))
+    .sort(
+      (a, b) =>
+        b.effectiveFrom.getTime() - a.effectiveFrom.getTime() ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+  const current = ruleInForce(rules, now)
+  return rules.map((rule) => ({
+    ...rule,
+    isCurrent: rule.id === current?.id,
+    status: ruleStatus(rule, current?.id ?? null, now),
+  }))
 }
 
 export async function payRulesFor(
@@ -452,21 +681,8 @@ export async function payRulesFor(
   driverId: string,
   now: Date = new Date(),
 ): Promise<PayRuleRow[]> {
-  const rules = await tx.driverPayRule.findMany({
-    where: { driverId },
-    orderBy: { effectiveFrom: 'desc' },
-    select: {
-      id: true,
-      type: true,
-      percentBps: true,
-      perMileCents: true,
-      flatCents: true,
-      effectiveFrom: true,
-      effectiveTo: true,
-      notes: true,
-    },
-  })
-
-  const current = ruleInForce(rules, now)
-  return rules.map((rule) => ({ ...rule, isCurrent: rule.id === current?.id }))
+  const raw = await tx.$queryRaw<Record<string, unknown>[]>(
+    payRulesSql(Prisma.sql`${driverId}`),
+  )
+  return payRuleRowsFrom(raw, now)
 }
