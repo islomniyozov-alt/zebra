@@ -578,18 +578,16 @@ describe('the date views read each stop on its own day', () => {
 
   it('a pickup range finds the stateless stop on its authority-zone day', async () => {
     const { listed } = await read({
-      view: 'pickup',
-      from: '2026-11-25',
-      to: '2026-11-25',
+      pu_from: '2026-11-25',
+      pu_to: '2026-11-25',
     })
     expect(keysOf(listed)).toEqual(['relay'])
   }, 300_000)
 
   it('a delivery range keeps the archive and the paid', async () => {
     const { listed } = await read({
-      view: 'delivery',
-      from: '2026-11-10',
-      to: '2026-11-23',
+      del_from: '2026-11-10',
+      del_to: '2026-11-23',
     })
     // Illinois delivers on the 22nd and Paid's FINAL delivery is the 23rd, both
     // inside. The archive load is closed history, and a range keeps it.
@@ -664,11 +662,7 @@ async function bothWays(query: Record<string, string>) {
         (['all', ...LOAD_TABS] as const).map(async (tab) => [
           tab,
           await tx.load.count({
-            where: tabCountWhere(where, tab === 'all' ? undefined : tab, {
-              ...ctx,
-              from: params.from,
-              to: params.to,
-            }),
+            where: tabCountWhere(where, tab === 'all' ? undefined : tab, ctx),
           }),
         ]),
       ),
@@ -727,11 +721,9 @@ describe('the grouped statement agrees with the predicates, one case per view', 
   it.each(views)(
     '%s',
     async (view) => {
-      // The ranges need bounds; they cover every fixture's dates.
-      const bounds = { from: '2026-11-01', to: '2026-11-30' }
       let seen = 0
       for (const filters of FILTER_SETS) {
-        const { sql, prisma } = await bothWays({ view, ...bounds, ...filters })
+        const { sql, prisma } = await bothWays({ view, ...filters })
         expect(sql, `${view} ${JSON.stringify(filters)}`).toEqual(prisma)
         seen += prisma.matching
       }
@@ -756,6 +748,26 @@ describe('the grouped statement agrees with the predicates, one case per view', 
       expect(sql, JSON.stringify(filters)).toEqual(prisma)
     }
   }, 600_000)
+
+  // THE TWO RANGES ARE BASE FILTERS (v11.64): every tab, chip and the footer
+  // honour them, in SQL as in Prisma, alone, together, and under a tab.
+  it('and the pickup and delivery ranges, alone, together and under a tab', async () => {
+    const pickup = { pu_from: '2026-11-01', pu_to: '2026-11-30' }
+    const delivery = { del_from: '2026-11-10', del_to: '2026-11-23' }
+    let seen = 0
+    for (const filters of [
+      pickup,
+      delivery,
+      { ...pickup, ...delivery },
+      { ...delivery, tab: 'delivered' },
+      { ...delivery, view: 'unpaid' },
+    ]) {
+      const { sql, prisma } = await bothWays(filters)
+      expect(sql, JSON.stringify(filters)).toEqual(prisma)
+      seen += prisma.matching
+    }
+    expect(seen).toBeGreaterThan(0)
+  }, 600_000)
 })
 
 describe('the export is the list, every row of it', () => {
@@ -764,6 +776,7 @@ describe('the export is the list, every row of it', () => {
     { view: 'unpaid' },
     { view: 'upcoming' },
     { driver: '' },
+    { del_from: '2026-11-10', del_to: '2026-11-23' },
   ])(
     'export row count equals the list for %j, above zero',
     async (query) => {
@@ -882,7 +895,18 @@ describe('the page’s two calls read what the Prisma reads read', () => {
       { customer: brokerId },
       { driver: driverId },
       { ref: numbers['owed']! },
-      { view: 'pickup', from: '2026-11-01', to: '2026-11-30', billing: READY },
+      { pu_from: '2026-11-01', pu_to: '2026-11-30', billing: READY },
+      // BOTH RANGES AT ONCE, beside a view and a tab (v11.64).
+      {
+        pu_from: '2026-11-01',
+        pu_to: '2026-11-30',
+        del_from: '2026-11-10',
+        del_to: '2026-11-30',
+        view: 'unpaid',
+        tab: 'delivered',
+      },
+      // THE OLD URL, from a saved view or a bookmark, still opens its range.
+      { view: 'delivery', from: '2026-11-10', to: '2026-11-23' },
       { view: 'upcoming', status: 'BOOKED' },
     ]
     let nonEmpty = 0

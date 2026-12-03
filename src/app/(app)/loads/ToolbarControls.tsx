@@ -6,22 +6,19 @@ import { cx } from '@/lib/cx'
 
 // §6.7, the second pass (owner's brief 2026-11-16) — the loads list's one
 // toolbar row: Filter · Pickup date · Delivery date · Reference search ·
-// Authority · Export · Density · Columns. This file holds the two date ranges
-// and the search; the Filter popover is `LoadFilters`.
+// Authority · Export · Density · Columns. This file holds the pieces the row's
+// controls share — the URL writer and the popover; the Filter popover is
+// `LoadFilters`, and the two date ranges are `_grid/DateRangeFilter`.
 //
-// EVERY DATE CONTROL WRITES A NAMED VIEW (`?view=` and its `from`/`to`), never
-// a raw date filter, so the counts and the list read it one way — and the list
-// holds one view at a time, so filling the pickup range empties the delivery
-// range.
+// THE DATE RANGES ARE FILTERS OF THEIR OWN since v11.64 (`?pu_from&pu_to`,
+// `?del_from&del_to`), not named views: both can be set at once, beside any
+// view or tab.
 
 export const CONTROL =
   'inline-flex h-control-compact items-center gap-z1 rounded-control border px-z2 text-xs font-medium'
 export const CONTROL_IDLE =
   'border-border-strong bg-surface text-ink-2 hover:bg-surface-3'
 export const CONTROL_ON = 'border-accent bg-accent-soft text-accent'
-
-const INPUT =
-  'h-control-compact rounded-control border border-border-strong bg-surface px-z2 font-mono text-xs text-ink focus:border-accent focus:outline-none'
 
 /** The URL writer every toolbar control shares: drops `page`, keeps the tab. */
 export function useListWriter() {
@@ -104,94 +101,5 @@ export function Popover({
         </div>
       ) : null}
     </div>
-  )
-}
-
-/**
- * Pickup date or Delivery date: a from–to range bound to one view. Closed it
- * reads its label, and the range when one is set.
- */
-export function DateRangeFilter({
-  which,
-  labels,
-}: {
-  which: 'pickup' | 'delivery'
-  labels: { label: string; from: string; to: string; clear: string }
-}) {
-  const { params, replace } = useListWriter()
-  const active = params.get('view') === which
-  const from = active ? (params.get('from') ?? '') : ''
-  const to = active ? (params.get('to') ?? '') : ''
-
-  // Clearing `from` clears the range: `to` alone is not a range.
-  const set = (bound: 'from' | 'to', value: string) => {
-    const nextFrom = bound === 'from' ? value : from
-    const nextTo = bound === 'to' ? value : to
-    replace((query) => {
-      query.delete('from')
-      query.delete('to')
-      if (nextFrom === '') {
-        if (active) query.delete('view')
-        return
-      }
-      query.set('view', which)
-      query.set('from', nextFrom)
-      if (nextTo) query.set('to', nextTo)
-    })
-  }
-
-  return (
-    <Popover
-      active={active && from !== ''}
-      label={
-        active && from !== '' ? (
-          <span>
-            {labels.label}{' '}
-            <span className="font-mono tabular-nums" dir="ltr">
-              {from}
-              {to ? ` – ${to}` : ''}
-            </span>
-          </span>
-        ) : (
-          labels.label
-        )
-      }
-    >
-      <fieldset className="flex flex-col gap-z1">
-        <legend className="mb-z1 text-xs font-medium uppercase tracking-[0.04em] text-ink-3">
-          {labels.label}
-        </legend>
-        <div className="flex items-center gap-z1">
-          <input
-            type="date"
-            aria-label={`${labels.label}: ${labels.from}`}
-            key={`${which}-from-${from}`}
-            defaultValue={from}
-            onChange={(event) => set('from', event.target.value)}
-            className={INPUT}
-          />
-          <span aria-hidden className="text-xs text-ink-3">
-            –
-          </span>
-          <input
-            type="date"
-            aria-label={`${labels.label}: ${labels.to}`}
-            key={`${which}-to-${to}`}
-            defaultValue={to}
-            onChange={(event) => set('to', event.target.value)}
-            className={INPUT}
-          />
-        </div>
-      </fieldset>
-      {active ? (
-        <button
-          type="button"
-          onClick={() => set('from', '')}
-          className="self-start text-xs font-medium text-accent hover:underline"
-        >
-          {labels.clear}
-        </button>
-      ) : null}
-    </Popover>
   )
 }

@@ -13,16 +13,22 @@ import {
 // what it opens: the two date presets, the broker, the driver, and Clear
 // filters. The badge counts how many of those are set, so a narrowed list says
 // so without opening anything. The two date RANGES are controls of their own
-// on the row (`DateRangeFilter`).
+// on the row (`_grid/DateRangeFilter`).
 //
-// A PRESET IS A NAMED VIEW (`?view=`), like the ranges, so choosing one empties
-// a range and the list holds one view at a time.
+// A PRESET HERE IS A NAMED VIEW (`?view=`), a queue: Picks up today leaves out
+// the cancelled and the archive. The ranges are filters (v11.64) and sit
+// beside it; choosing one does not empty the other.
 
 const PRESETS = ['picksUpToday', 'deliversThisWeek'] as const
 
 /** The URL keys the toolbar filters on — what Clear filters removes. */
 export const FILTER_PARAMS = [
   'view',
+  'pu_from',
+  'pu_to',
+  'del_from',
+  'del_to',
+  // The pre-v11.64 range, which a saved view or a bookmark may still carry.
   'from',
   'to',
   'ref',
@@ -88,8 +94,6 @@ export function LoadFilters({ selected, labels }: Props) {
         aria-pressed={active}
         onClick={() =>
           replace((query) => {
-            query.delete('from')
-            query.delete('to')
             if (active) query.delete('view')
             else query.set('view', name)
           })

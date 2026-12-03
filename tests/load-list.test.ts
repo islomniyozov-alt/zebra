@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, DEFAULT_ZONE, rangeOf, viewContext } from '@/lib/load-views'
+import { DEFAULT_ZONE, viewContext } from '@/lib/load-views'
+import { addDays, dateRange } from '@/lib/date-range'
 import {
   listWhere,
   loadListWhere,
@@ -28,18 +29,19 @@ describe('dates', () => {
   })
 
   it('reads a range, or refuses it', () => {
-    expect(rangeOf({ from: '2026-10-01', to: '2026-10-07' })).toEqual({
+    expect(dateRange('2026-10-01', '2026-10-07')).toEqual({
       from: '2026-10-01',
       to: '2026-10-07',
     })
     // `from` alone is that one day.
-    expect(rangeOf({ from: '2026-10-01' })).toEqual({
+    expect(dateRange('2026-10-01', undefined)).toEqual({
       from: '2026-10-01',
       to: '2026-10-01',
     })
-    expect(rangeOf({ from: '2026-10-07', to: '2026-10-01' })).toBeNull()
-    expect(rangeOf({ from: '2026-02-30' })).toBeNull()
-    expect(rangeOf({})).toBeNull()
+    expect(dateRange('2026-10-07', '2026-10-01')).toBeNull()
+    expect(dateRange('2026-02-30', null)).toBeNull()
+    expect(dateRange(undefined, '2026-10-01')).toBeNull()
+    expect(dateRange(undefined, undefined)).toBeNull()
   })
 })
 

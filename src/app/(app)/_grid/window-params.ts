@@ -1,5 +1,6 @@
 import type { PeriodWindow } from '@/lib/rolling-period'
 import type { RawParams } from '@/lib/list-view'
+import { dateRange, rangeWindow, type DateRange } from '@/lib/date-range'
 
 // ---------------------------------------------------------------------------
 // THE ROLLING WINDOW, PUSHED INTO THE PARAMS A LIST ALREADY READS. §6.2.8.
@@ -48,5 +49,40 @@ export function windowed(
     ...raw,
     from: day(window.from),
     to: day(new Date(window.to.getTime() - 1)),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// THE FROM – TO RANGE THAT REPLACED THE PICKER ON INVOICES, PAYMENTS AND
+// STATEMENTS (§7.4 v11.64; owner's brief 2026-12-02). The same control as the
+// loads list's Pickup and Delivery dates, on `?from&to`, which `applyList`
+// already filters by through `shape.dateOf`.
+//
+// NO RANGE IS NO DATE FILTER — the state `?period=all` used to name, and the
+// one a balance figure links to. The flow figure on the strip follows the
+// range, so the figure and the rows are still one window.
+// ---------------------------------------------------------------------------
+
+/**
+ * The URL's range, read once: the window the strip's flow figure reads, and
+ * the params `applyList` reads, with the range written back in full (`from`
+ * alone is that one day) or removed when it is not a range — so the list
+ * never filters on half of what the chip shows.
+ */
+export function listRange(raw: RawParams): {
+  range: DateRange | null
+  window: PeriodWindow | null
+  params: RawParams
+} {
+  const one = (value: RawParams[string]) =>
+    typeof value === 'string' ? value : undefined
+  const range = dateRange(one(raw.from), one(raw.to))
+  const rest: RawParams = { ...raw }
+  for (const key of ['from', 'to', 'period']) delete rest[key]
+  if (range === null) return { range, window: null, params: rest }
+  return {
+    range,
+    window: rangeWindow(range),
+    params: { ...rest, from: range.from, to: range.to },
   }
 }

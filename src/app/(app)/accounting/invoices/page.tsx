@@ -30,17 +30,12 @@ import { FilterBar } from '@/components/ui/FilterBar'
 import { Tabs } from '@/components/ui/Tabs'
 import { ReadyQueue, type ReadyRow } from '../../invoices/ReadyQueue'
 import { AuthorityFilter } from '../../_grid/AuthorityFilter'
-import { PeriodPicker } from '../../_charts/PeriodPicker'
+import { DateRangeFilter } from '../../_grid/DateRangeFilter'
+import { rangeLabels } from '../../_grid/date-range-labels'
 import { SummaryStrip } from '../../_grid/SummaryStrip'
 import { invoiceStrip } from '@/lib/accounting-reports'
 import { narrowCompanyScope } from '@/lib/tenancy'
-import { ALL_DATES, windowed } from '../../_grid/window-params'
-import {
-  DEFAULT_PERIOD,
-  isPeriodKey,
-  periodWindow,
-  type PeriodKey,
-} from '@/lib/rolling-period'
+import { listRange } from '../../_grid/window-params'
 import { PageHeader } from '../../_grid/PageHeader'
 import { GridToolbar } from '../../_grid/GridToolbar'
 import { BulkMarkSent } from './BulkMarkSent'
@@ -167,23 +162,19 @@ export default async function AccountingInvoicesPage({
   // this writes a fact about it. permissions.ts decides; this only asks.
   const mayUpdate = await currentUserCan('update', 'invoice')
 
-  // ── ONE WINDOW CONTROL, THE SHARED ONE (§6.2.8) ──────────────────────
+  // ── ONE DATE CONTROL: THE FROM – TO RANGE (§7.4 v11.64) ──────────────
   //
-  // The rolling picker replaces the from/to range here as it did on Reports:
-  // v10.16 revoked the two-window arrangement, and a picker beside a range is
-  // one screen answering for two periods.
-  // ── THE WINDOW, OR NONE AT ALL (§6.2.8, owner's ruling 2026-10-04) ───
+  // The loads list's range control, by issue date, in place of the rolling
+  // picker (owner's brief 2026-12-02). Still one window on the screen: the
+  // rows and the strip's Invoiced figure both read it.
   //
-  // `?period=all` means NO date filter: it is the state a BALANCE figure links
-  // to, so the figure above the rows is the sum of the rows. It is not a fifth
-  // preset — the picker still offers four and shows none of them active here.
-  const allDates = raw.period === ALL_DATES
-  const period: PeriodKey =
-    typeof raw.period === 'string' && isPeriodKey(raw.period)
-      ? raw.period
-      : DEFAULT_PERIOD
+  // NO RANGE IS NO DATE FILTER — what `?period=all` used to mean, and the
+  // state a BALANCE figure links to, so the figure above the rows is the sum
+  // of the rows (owner's ruling 2026-10-04).
   const now = new Date()
-  const window = allDates ? null : periodWindow(period, now)
+  const ranged = listRange(raw)
+  const window = ranged.window
+  const today = viewContext([], now).today
   const companyParam = typeof raw.company === 'string' ? raw.company : null
 
   const wanted = typeof raw.tab === 'string' ? raw.tab : null
@@ -348,7 +339,11 @@ export default async function AccountingInvoicesPage({
     kind: 'balance' | 'flow' = 'balance',
   ) => {
     const next = new URLSearchParams(search)
-    if (kind === 'balance') next.set('period', ALL_DATES)
+    next.delete('period')
+    if (kind === 'balance') {
+      next.delete('from')
+      next.delete('to')
+    }
     // `f.`-PREFIXED, because that is what `applyList` reads
     // (`columnFilterParam`). Writing a bare `state=` wrote a parameter nothing
     // consumes, so every figure opened the unfiltered list.
@@ -553,13 +548,8 @@ export default async function AccountingInvoicesPage({
   // THE PICKER FILTERS THE LIST, by issue date, through the same `from`/`to`
   // the removed range used to write. Without this the control moved the strip
   // and left the rows alone — a control that appears to work.
-  const view = gridView(
-    narrowed,
-    windowed(raw, window),
-    invoiceShape,
-    applyList,
-  )
-  const ageCounts = invoiceAgeCounts(population, windowed(raw, window))
+  const view = gridView(narrowed, ranged.params, invoiceShape, applyList)
+  const ageCounts = invoiceAgeCounts(population, ranged.params)
 
   const allColumns: Column<InvoiceGridRow>[] = [
     {
@@ -678,7 +668,7 @@ export default async function AccountingInvoicesPage({
             label: t('strip.invoiced'),
             cents: data.strip.invoicedCents,
             note: `${String(data.strip.invoicedCount)} ${t('strip.invoices')}`,
-            scope: allDates ? 'all' : 'window',
+            scope: window === null ? 'all' : 'window',
             href: listHref({}, 'flow'),
           },
         ]}
@@ -689,14 +679,12 @@ export default async function AccountingInvoicesPage({
           label={t('accounting.company')}
           allLabel={t('accounting.allCompanies')}
         />
-        <PeriodPicker
-          legend={t('dash.period')}
-          labels={{
-            d7: t('dash.period.d7'),
-            w4: t('dash.period.w4'),
-            w13: t('dash.period.w13'),
-            w52: t('dash.period.w52'),
-          }}
+        <DateRangeFilter
+          fromParam="from"
+          toParam="to"
+          today={today}
+          drop={['period']}
+          labels={rangeLabels(t, 'invoices.issued')}
         />
       </div>
       <FilterBar

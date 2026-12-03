@@ -1,9 +1,8 @@
 import { Prisma } from '@/generated/prisma/client'
 import { READY, type LoadListParams } from './load-list'
 import { isLoadTab, LOAD_TABS, TAB_STATUSES, type LoadTab } from './load-tabs'
+import { addDays, type DateRange } from './date-range'
 import {
-  addDays,
-  rangeOf,
   UNPAID_BILLING,
   type LoadViewName,
   type ViewContext,
@@ -204,18 +203,6 @@ const VIEW_SQL: Record<LoadViewName, (ctx: ViewContext) => Prisma.Sql> = {
       week.end.toISOString().slice(0, 10),
     )})`
   },
-  pickup: (ctx) => {
-    const range = rangeOf(ctx)
-    return range === null
-      ? Prisma.sql`true`
-      : between(stopDay('PICKUP'), range.from, range.to)
-  },
-  delivery: (ctx) => {
-    const range = rangeOf(ctx)
-    return range === null
-      ? Prisma.sql`true`
-      : between(stopDay('DELIVERY'), range.from, range.to)
-  },
   // THE SUBQUERY ONLY FOR BOOKED LOADS: the CASE keeps Postgres from dating the
   // stops of fourteen thousand loads to answer a question about sixty.
   upcoming: (ctx) => Prisma.sql`(
@@ -253,7 +240,19 @@ function tabSql(params: LoadListParams, ctx: ViewContext): Prisma.Sql {
 /** The active view in SQL; an unknown or absent name narrows nothing. */
 function viewSql(params: LoadListParams, ctx: ViewContext): Prisma.Sql {
   if (!isViewName(params.view)) return Prisma.sql`true`
-  return VIEW_SQL[params.view]({ ...ctx, from: params.from, to: params.to })
+  return VIEW_SQL[params.view](ctx)
+}
+
+/**
+ * A date range in SQL: `pickupRangeWhere` / `deliveryRangeWhere` restated, the
+ * first pickup's (MIN) or final delivery's (MAX) local day inside it.
+ * `tests/integration/load-list.test.ts` holds the two forms equal.
+ */
+function rangeSql(
+  type: 'PICKUP' | 'DELIVERY',
+  range: DateRange | null,
+): Prisma.Sql | null {
+  return range === null ? null : between(stopDay(type), range.from, range.to)
 }
 
 /**
@@ -282,6 +281,12 @@ function baseSql(
     parts.push(
       Prisma.sql`(l."driverId" = ${params.driver} OR l."coDriverId" = ${params.driver})`,
     )
+  }
+  for (const part of [
+    rangeSql('PICKUP', params.pickup ?? null),
+    rangeSql('DELIVERY', params.delivery ?? null),
+  ]) {
+    if (part !== null) parts.push(part)
   }
   return Prisma.join(parts, ' AND ')
 }

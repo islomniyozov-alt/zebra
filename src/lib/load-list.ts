@@ -6,7 +6,14 @@ import type {
 import { readyToInvoiceWhere } from './invoices'
 import { loadSearchWhere } from './loads'
 import { tabWhere } from './load-tabs'
-import { viewWhere, type LoadViewName, type ViewContext } from './load-views'
+import { dateRange, type DateRange } from './date-range'
+import {
+  deliveryRangeWhere,
+  pickupRangeWhere,
+  viewWhere,
+  type LoadViewName,
+  type ViewContext,
+} from './load-views'
 import type { CompanyScopeFilter } from './tenancy'
 
 // ---------------------------------------------------------------------------
@@ -39,8 +46,10 @@ export interface LoadListParams {
   /** One of the six tabs (§6.7, the second pass); absent is All loads. */
   tab?: string
   view?: string
-  from?: string
-  to?: string
+  /** The Pickup date range (`?pu_from&pu_to`), or null. */
+  pickup?: DateRange | null
+  /** The Delivery date range (`?del_from&del_to`), or null. */
+  delivery?: DateRange | null
   customer?: string
   driver?: string
 }
@@ -52,15 +61,27 @@ export function readLoadListParams(
     const value = params[key]
     return typeof value === 'string' && value !== '' ? value : undefined
   }
+  // THE OLD RANGE URL STILL OPENS ITS RANGE. Until v11.64 a range was a named
+  // view, `?view=pickup&from&to`, and a saved view or a bookmark may hold one;
+  // it reads as the range it named and the view is dropped.
+  const view = one('view')
+  const legacy =
+    view === 'pickup' || view === 'delivery'
+      ? { which: view, range: dateRange(one('from'), one('to')) }
+      : null
   return {
     status: one('status'),
     billing: one('billing'),
     company: one('company'),
     ref: (one('ref') ?? '').trim(),
     tab: one('tab'),
-    view: one('view'),
-    from: one('from'),
-    to: one('to'),
+    view: legacy ? undefined : view,
+    pickup:
+      dateRange(one('pu_from'), one('pu_to')) ??
+      (legacy?.which === 'pickup' ? legacy.range : null),
+    delivery:
+      dateRange(one('del_from'), one('del_to')) ??
+      (legacy?.which === 'delivery' ? legacy.range : null),
     customer: one('customer'),
     driver: one('driver'),
   }
@@ -68,7 +89,10 @@ export function readLoadListParams(
 
 /** Every filter on the list, one `where` per group. */
 export interface LoadListWhere {
-  /** Scope, company, search, broker and driver. Every count honours these. */
+  /**
+   * Scope, company, search, broker, driver and the two date ranges. Every
+   * count — tabs, chips, footer — and the export honours these.
+   */
   base: Prisma.LoadWhereInput
   status: Prisma.LoadWhereInput
   billing: Prisma.LoadWhereInput
@@ -94,6 +118,10 @@ export function loadListWhere(
             OR: [{ driverId: params.driver }, { coDriverId: params.driver }],
           }
         : {},
+      // THE TWO DATE RANGES ARE FILTERS, NOT VIEWS (v11.64): both can be set
+      // at once, beside any view or tab, and each is its one predicate.
+      pickupRangeWhere(ctx.zones, params.pickup ?? null),
+      deliveryRangeWhere(ctx.zones, params.delivery ?? null),
     ],
   }
   return {
@@ -111,11 +139,7 @@ export function loadListWhere(
         : params.billing
           ? { billingStatus: params.billing as LoadBillingStatus }
           : {},
-    view: viewWhere(params.view, {
-      ...ctx,
-      from: params.from,
-      to: params.to,
-    }),
+    view: viewWhere(params.view, ctx),
     tab: tabWhere(params.tab, ctx),
   }
 }

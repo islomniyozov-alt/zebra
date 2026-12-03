@@ -9,6 +9,7 @@ import {
   zoneMidnight,
 } from './stop-time'
 import { weekOf } from './settlement-week'
+import { addDays, type DateRange } from './date-range'
 
 // ---------------------------------------------------------------------------
 // NAMED VIEWS OF THE LOADS LIST. ONE PREDICATE, THREE READERS.
@@ -147,9 +148,6 @@ export interface ViewContext {
   today: string
   /** Every zone a stop may be dated in: each state's, and each authority's. */
   zones: readonly string[]
-  /** The `pickup` and `delivery` views' bounds, straight from the URL. */
-  from?: string
-  to?: string
 }
 
 /** The zone `Company.timezone` defaults to in the schema. */
@@ -165,7 +163,6 @@ export const DEFAULT_ZONE = 'America/Chicago'
 export function viewContext(
   authorities: readonly { timezone: string; isDefault: boolean }[],
   now: Date,
-  bounds: { from?: string; to?: string } = {},
 ): ViewContext {
   const home =
     authorities.find((authority) => authority.isDefault)?.timezone ??
@@ -179,29 +176,7 @@ export function viewContext(
         ...authorities.map((a) => a.timezone),
       ]),
     ],
-    ...bounds,
   }
-}
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
-/** `YYYY-MM-DD` plus `days`, by calendar day. */
-export function addDays(isoDate: string, days: number): string {
-  const [year, month, day] = isoDate.split('-').map(Number) as [
-    number,
-    number,
-    number,
-  ]
-  return new Date(Date.UTC(year, month - 1, day + days))
-    .toISOString()
-    .slice(0, 10)
-}
-
-/** A real calendar date in `YYYY-MM-DD`, not merely the shape of one. */
-function isIsoDate(value: string | undefined): value is string {
-  return (
-    value !== undefined && ISO_DATE.test(value) && addDays(value, 0) === value
-  )
 }
 
 /** The stops `zoneForState` would date in `zone`. */
@@ -342,38 +317,31 @@ export function deliversThisWeekWhere(ctx: ViewContext): Prisma.LoadWhereInput {
 }
 
 /**
- * The URL's `from`–`to`, or null when `from` is missing or malformed or `to` is
- * before it. `from` alone is that one day.
+ * THE PICKUP DATE RANGE (§6.7 v11.64): the first pickup's day is in the range.
+ * One predicate, read by the list, every count and the export through
+ * `loadListWhere().base`. Archive and cancelled loads stay in: "what picked up
+ * in March" is a question about the archive too. No range narrows nothing.
  */
-export function rangeOf(
-  ctx: Pick<ViewContext, 'from' | 'to'>,
-): { from: string; to: string } | null {
-  if (!isIsoDate(ctx.from)) return null
-  const to = ctx.to === undefined || ctx.to === '' ? ctx.from : ctx.to
-  if (!isIsoDate(to) || to < ctx.from) return null
-  return { from: ctx.from, to }
-}
-
-/**
- * The first pickup is in the URL's range. Archive and cancelled loads stay in:
- * "what picked up in March" is a question about the archive too.
- */
-export function pickupRangeWhere(ctx: ViewContext): Prisma.LoadWhereInput {
-  const range = rangeOf(ctx)
+export function pickupRangeWhere(
+  zones: readonly string[],
+  range: DateRange | null,
+): Prisma.LoadWhereInput {
   if (range === null) return {}
   return {
     deletedAt: null,
-    ...firstPickupBetween(ctx.zones, range.from, range.to),
+    ...firstPickupBetween(zones, range.from, range.to),
   }
 }
 
-/** The final delivery is in the URL's range, archive included. */
-export function deliveryRangeWhere(ctx: ViewContext): Prisma.LoadWhereInput {
-  const range = rangeOf(ctx)
+/** THE DELIVERY DATE RANGE: the final delivery's day is in it, archive included. */
+export function deliveryRangeWhere(
+  zones: readonly string[],
+  range: DateRange | null,
+): Prisma.LoadWhereInput {
   if (range === null) return {}
   return {
     deletedAt: null,
-    ...finalDeliveryBetween(ctx.zones, range.from, range.to),
+    ...finalDeliveryBetween(zones, range.from, range.to),
   }
 }
 
@@ -430,8 +398,6 @@ export const LOAD_VIEWS = {
   readyToInvoice: readyToInvoiceWhere,
   picksUpToday: picksUpTodayWhere,
   deliversThisWeek: deliversThisWeekWhere,
-  pickup: pickupRangeWhere,
-  delivery: deliveryRangeWhere,
   upcoming: upcomingWhere,
   unpaid: unpaidWhere,
 } satisfies Record<string, (ctx: ViewContext) => Prisma.LoadWhereInput>

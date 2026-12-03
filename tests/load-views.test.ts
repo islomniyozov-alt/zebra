@@ -3,30 +3,27 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   LOAD_VIEWS,
+  deliveryRangeWhere,
   isLoadViewName,
+  pickupRangeWhere,
   viewContext,
   viewWhere,
   type LoadViewName,
 } from '@/lib/load-views'
 
 /**
- * A request's context. The range views need bounds; the rest ignore them.
- * 15:00 UTC on 2026-10-08 is the same date in every US zone.
+ * A request's context. 15:00 UTC on 2026-10-08 is the same date in every US
+ * zone.
  */
-const CTX = {
-  ...viewContext([], new Date('2026-10-08T15:00:00Z')),
-  from: '2026-10-01',
-  to: '2026-10-07',
-}
+const CTX = viewContext([], new Date('2026-10-08T15:00:00Z'))
 
 /**
- * THE RANGE VIEWS ARE FILTERS, NOT QUEUES (§6.7): "what picked up in March" is a
- * question about the archive too, so they are the two views that keep it.
+ * EVERY VIEW IS A QUEUE. The two date ranges stopped being views in v11.64:
+ * they are filters of their own (`pickupRangeWhere`, `deliveryRangeWhere`),
+ * asserted below to keep the archive.
  */
-const RANGE_VIEWS: readonly string[] = ['pickup', 'delivery']
-const QUEUE_VIEWS = (Object.keys(LOAD_VIEWS) as LoadViewName[]).filter(
-  (name) => !RANGE_VIEWS.includes(name),
-)
+const QUEUE_VIEWS = Object.keys(LOAD_VIEWS) as LoadViewName[]
+const RANGE = { from: '2026-10-01', to: '2026-10-07' }
 
 // ---------------------------------------------------------------------------
 // THE NAMED VIEWS, AND THE THREE THINGS THE AGREEMENT TEST CANNOT SEE.
@@ -79,16 +76,16 @@ describe('an unknown view narrows nothing', () => {
     expect(viewWhere(undefined, CTX)).toEqual({})
   })
 
-  // A RANGE WITH NO USABLE BOUNDS NARROWS NOTHING, by the same rule as a typo.
-  it.each([
-    [undefined, undefined],
-    ['2026-13-01', undefined],
-    ['2026-02-30', undefined],
-    ['10/01/2026', undefined],
-    ['2026-10-07', '2026-10-01'],
-  ])('pickup with from=%s to=%s narrows nothing', (from, to) => {
-    expect(viewWhere('pickup', { ...CTX, from, to })).toEqual({})
-    expect(viewWhere('delivery', { ...CTX, from, to })).toEqual({})
+  // NO RANGE NARROWS NOTHING, by the same rule as a typo.
+  it('a missing range narrows nothing', () => {
+    expect(pickupRangeWhere(CTX.zones, null)).toEqual({})
+    expect(deliveryRangeWhere(CTX.zones, null)).toEqual({})
+  })
+
+  // THE OLD RANGE VIEWS ARE NOT NAMES ANY MORE: `?view=pickup` alone narrows
+  // nothing; `readLoadListParams` turns it, with its dates, into the range.
+  it.each(['pickup', 'delivery'])('%s is no longer a view', (name) => {
+    expect(isLoadViewName(name)).toBe(false)
   })
 
   // THE CASE-SENSITIVITY IS DELIBERATE and asserted so it cannot drift into a
@@ -128,10 +125,14 @@ describe('every view excludes the archive', () => {
     })
   })
 
-  it.each(RANGE_VIEWS)(
-    '%s keeps the archive, because it is a filter',
-    (name) => {
-      expect(viewWhere(name, CTX)).not.toHaveProperty('billingStatus')
+  it.each([
+    ['pickup', pickupRangeWhere],
+    ['delivery', deliveryRangeWhere],
+  ] as const)(
+    'the %s range keeps the archive, because it is a filter',
+    (_, where) => {
+      expect(where(CTX.zones, RANGE)).not.toHaveProperty('billingStatus')
+      expect(where(CTX.zones, RANGE)).toMatchObject({ deletedAt: null })
     },
   )
 
@@ -181,8 +182,11 @@ describe('the loads list resolves the view it is given', () => {
     expect(reader).toMatch(
       /^\s*const where = loadListWhere\(\s*params,\s*companyScopeFilter\(viewer\.companyScopes\),\s*ctx,?\s*\)$/m,
     )
-    expect(builder).toContain("view: one('view')")
-    expect(builder).toMatch(/^\s*view: viewWhere\(params\.view, \{$/m)
+    // The old range views are read off first (v11.64); every other name is
+    // the view, resolved through viewWhere.
+    expect(builder).toContain("const view = one('view')")
+    expect(builder).toContain('view: legacy ? undefined : view,')
+    expect(builder).toMatch(/^\s*view: viewWhere\(params\.view, ctx\),$/m)
   })
 
   // BOTH, NOT ONE. The count feeds the footer and the rows feed the table;

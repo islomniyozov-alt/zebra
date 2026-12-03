@@ -21,17 +21,13 @@ import { FilterBar } from '@/components/ui/FilterBar'
 import { Tabs } from '@/components/ui/Tabs'
 import { Button } from '@/components/ui/Button'
 import { AuthorityFilter } from '../../_grid/AuthorityFilter'
-import { PeriodPicker } from '../../_charts/PeriodPicker'
+import { DateRangeFilter } from '../../_grid/DateRangeFilter'
+import { rangeLabels } from '../../_grid/date-range-labels'
+import { viewContext } from '@/lib/load-views'
 import { SummaryStrip } from '../../_grid/SummaryStrip'
 import { paymentStrip } from '@/lib/accounting-reports'
 import { narrowCompanyScope } from '@/lib/tenancy'
-import { ALL_DATES, windowed } from '../../_grid/window-params'
-import {
-  DEFAULT_PERIOD,
-  isPeriodKey,
-  periodWindow,
-  type PeriodKey,
-} from '@/lib/rolling-period'
+import { listRange } from '../../_grid/window-params'
 import { PageHeader } from '../../_grid/PageHeader'
 import { GridToolbar } from '../../_grid/GridToolbar'
 import { GridFooterNav } from '../../_grid/GridFooterNav'
@@ -82,15 +78,11 @@ export default async function AccountingPaymentsPage({
   const { t, locale } = await getLocaleContext()
   const mayRecord = await currentUserCan('create', 'payment')
 
-  // ONE WINDOW CONTROL, THE SHARED ONE (§6.2.8). The picker replaces the
-  // from/to range, as on Invoices and Reports.
-  // `?period=all` — no date filter, the state a balance figure links to.
-  const allDates = raw.period === ALL_DATES
-  const period: PeriodKey =
-    typeof raw.period === 'string' && isPeriodKey(raw.period)
-      ? raw.period
-      : DEFAULT_PERIOD
-  const window = allDates ? null : periodWindow(period, new Date())
+  // ONE DATE CONTROL, THE FROM – TO RANGE (§7.4 v11.64), by received date,
+  // as on Invoices. No range is no date filter, the state a balance links to.
+  const ranged = listRange(raw)
+  const window = ranged.window
+  const today = viewContext([], new Date()).today
   const companyParam = typeof raw.company === 'string' ? raw.company : null
 
   const wanted = typeof raw.tab === 'string' ? raw.tab : null
@@ -138,14 +130,12 @@ export default async function AccountingPaymentsPage({
       ([key]) => !['state', 'page', 'sort', 'dir', 'tab'].includes(key),
     ),
   )
-  const unappliedCount = unappliedTabRows(
-    data.payments,
-    windowed(tabParams, window),
-  ).length
+  const tabRange = listRange(tabParams).params
+  const unappliedCount = unappliedTabRows(data.payments, tabRange).length
   const appliedCount = paymentStateRows(
     data.payments,
     'applied',
-    windowed(tabParams, window),
+    tabRange,
   ).length
 
   const state =
@@ -157,12 +147,7 @@ export default async function AccountingPaymentsPage({
   const narrowed = paymentsInState(data.payments, state)
 
   // THE PICKER FILTERS THE LIST, by received date. See the note on Invoices.
-  const view = gridView(
-    narrowed,
-    windowed(raw, window),
-    paymentShape,
-    applyList,
-  )
+  const view = gridView(narrowed, ranged.params, paymentShape, applyList)
 
   const money = (cents: number) => (
     <span className="font-mono tabular-nums">{formatCents(cents, locale)}</span>
@@ -258,7 +243,11 @@ export default async function AccountingPaymentsPage({
     next.set('tab', 'payments')
     // A BALANCE OPENS AN UNFILTERED LIST (owner's ruling 2026-10-04): the figure
     // has no date bound, so neither may the rows it is the sum of.
-    if (kind === 'balance') next.set('period', ALL_DATES)
+    next.delete('period')
+    if (kind === 'balance') {
+      next.delete('from')
+      next.delete('to')
+    }
     if (state === null) next.delete('state')
     else next.set('state', state)
     return `${PATH}?${next}`
@@ -336,7 +325,7 @@ export default async function AccountingPaymentsPage({
             label: t('strip.received'),
             cents: data.strip.receivedCents,
             note: `${String(data.strip.receivedCount)} ${t('strip.payments')}`,
-            scope: allDates ? 'all' : 'window',
+            scope: window === null ? 'all' : 'window',
             href: stripHref(null, 'flow'),
           },
         ]}
@@ -347,14 +336,12 @@ export default async function AccountingPaymentsPage({
           label={t('accounting.company')}
           allLabel={t('accounting.allCompanies')}
         />
-        <PeriodPicker
-          legend={t('dash.period')}
-          labels={{
-            d7: t('dash.period.d7'),
-            w4: t('dash.period.w4'),
-            w13: t('dash.period.w13'),
-            w52: t('dash.period.w52'),
-          }}
+        <DateRangeFilter
+          fromParam="from"
+          toParam="to"
+          today={today}
+          drop={['period']}
+          labels={rangeLabels(t, 'payments.received')}
         />
       </div>
       <FilterBar

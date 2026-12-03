@@ -109,7 +109,7 @@ describe('the page', () => {
   it('takes the tab count from the tab’s rows, and narrows by the same predicate', () => {
     expect(page).toMatch(/const unappliedCount = unappliedTabRows\(/)
     // Under the window the list applies — the whole of the report.
-    expect(page).toContain('windowed(tabParams, window)')
+    expect(page).toContain('listRange(tabParams).params')
     expect(page).not.toContain(
       'const unappliedCount = data.strip.unappliedCount',
     )

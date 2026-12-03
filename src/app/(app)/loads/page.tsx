@@ -31,7 +31,8 @@ import {
 import { ColumnsChooser } from '../_grid/ColumnsChooser'
 import { DensityControl } from './DensityControl'
 import { LoadFilters } from './LoadFilters'
-import { DateRangeFilter } from './ToolbarControls'
+import { DateRangeFilter } from '../_grid/DateRangeFilter'
+import { rangeLabels } from '../_grid/date-range-labels'
 import { SearchBox } from '@/components/ui/SearchBox'
 import { AuthorityFilter } from '../_grid/AuthorityFilter'
 import type {
@@ -144,6 +145,7 @@ export default async function LoadsPage({
     rows: listRows,
     counts,
     authorities,
+    ctx,
     filterLabels,
     density,
     visibleLoadColumns,
@@ -282,16 +284,13 @@ export default async function LoadsPage({
     clear: t('loads.filter.clearOne'),
   })
 
-  const range = (which: 'pickup' | 'delivery') => ({
-    label: t(
+  const range = (which: 'pickup' | 'delivery') =>
+    rangeLabels(
+      t,
       which === 'pickup'
         ? 'loads.filter.pickupDate'
         : 'loads.filter.deliveryDate',
-    ),
-    from: t('loads.filter.range.from'),
-    to: t('loads.filter.range.to'),
-    clear: t('loads.filter.range.clear'),
-  })
+    )
 
   return (
     <>
@@ -342,8 +341,20 @@ export default async function LoadsPage({
             driver: typeahead('driver'),
           }}
         />
-        <DateRangeFilter which="pickup" labels={range('pickup')} />
-        <DateRangeFilter which="delivery" labels={range('delivery')} />
+        {/* TWO RANGES, BOTH SETTABLE AT ONCE (v11.64). "Today" is the
+         * default authority's date, the day every dated view counts from. */}
+        <DateRangeFilter
+          fromParam="pu_from"
+          toParam="pu_to"
+          today={ctx.today}
+          labels={range('pickup')}
+        />
+        <DateRangeFilter
+          fromParam="del_from"
+          toParam="del_to"
+          today={ctx.today}
+          labels={range('delivery')}
+        />
         {/* THE ONE SEARCH BOX (§7.4, v11.52), on `?ref=` as before. */}
         <SearchBox
           param="ref"

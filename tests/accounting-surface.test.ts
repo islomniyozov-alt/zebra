@@ -193,7 +193,7 @@ describe('the controls each list carries', () => {
     )
   })
 
-  it.each(['invoices', 'payments', 'batches', 'statements'] as const)(
+  it.each(['batches'] as const)(
     '%s takes its window from the rolling picker instead',
     (name) => {
       const source = pageSource(name)
@@ -201,6 +201,21 @@ describe('the controls each list carries', () => {
       // AND NOT BOTH. The two-window arrangement is what §6.2.8 forbids, so the
       // absence is asserted rather than assumed from the presence above.
       expect(source).not.toMatch(/\n\s+range=\{\{/)
+    },
+  )
+
+  // ── v11.64: THE LOADS LIST'S FROM – TO RANGE ON THREE LISTS ─────────────
+  //
+  // Owner's brief 2026-12-02: Invoices, Payments and Statements take the same
+  // range control as the loads list's Pickup and Delivery dates, in place of
+  // the picker — still one window per screen, never a picker beside a range.
+  it.each(['invoices', 'payments', 'statements'] as const)(
+    '%s takes its window from the date range control',
+    (name) => {
+      const source = pageSource(name)
+      expect(source).toContain('<DateRangeFilter')
+      expect(source).toContain('listRange(raw)')
+      expect(source).not.toContain('<PeriodPicker')
     },
   )
 
@@ -226,12 +241,12 @@ describe('the controls each list carries', () => {
     '%s sends a balance figure to an unfiltered list',
     (name) => {
       const source = pageSource(name)
-      // THE WHOLE CONDITIONAL, not just the call. `toContain` on
-      // `next.set('period', ALL_DATES)` is satisfied by a line that can never
-      // run — `if (kind === 'balance' && false) next.set(...)` — which is what
-      // the break harness demonstrated. The reachability is the claim.
-      expect(source).toContain(
-        "if (kind === 'balance') next.set('period', ALL_DATES)",
+      // THE WHOLE CONDITIONAL, not just the call: a `delete` that can never
+      // run — `if (kind === 'balance' && false)` — is what the break harness
+      // demonstrated against the old form. Since v11.64 no range is no date
+      // filter, so the balance link removes the range.
+      expect(source).toMatch(
+        /if \(kind === 'balance'\) \{\s*next\.delete\('from'\)\s*next\.delete\('to'\)/,
       )
       // AND THE TWO KINDS ARE DISTINGUISHED rather than one rule applied to
       // both: a flow keeps the picker.
@@ -250,7 +265,8 @@ describe('the controls each list carries', () => {
     (name) => {
       const source = pageSource(name)
       expect(source).toContain("scope: 'balance'")
-      expect(source).toContain("scope: allDates ? 'all' : 'window'")
+      // No range is all dates (v11.64), and the flow figure says so.
+      expect(source).toContain("scope: window === null ? 'all' : 'window'")
     },
   )
 
