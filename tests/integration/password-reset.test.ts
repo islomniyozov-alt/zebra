@@ -93,12 +93,96 @@ describe('requesting a reset', () => {
       app,
       `nobody-${Date.now()}@example.test`,
     )
-    expect(unknown).toEqual({ token: null, rateLimited: false })
+    expect(unknown).toEqual({
+      token: null,
+      rateLimited: false,
+      checkAccount: false,
+    })
     await owner.loginAttempt.deleteMany({
       where: { email: { startsWith: 'nobody-' } },
     })
   })
+})
 
+// TMS §6.8 v11.65 (owner's ruling 2026-12-02): a check account's password is
+// the seed's. Against the database, so "nothing written" is read from the
+// tables rather than from a stub.
+describe('a check account', () => {
+  let checkEmail = ''
+  let checkUserId = ''
+
+  beforeAll(async () => {
+    const nonce = Math.random().toString(36).slice(2, 10)
+    checkEmail = `check-it-${nonce}@checks.zebra.test`
+    const user = await owner.user.create({
+      data: {
+        email: checkEmail,
+        name: 'Check It',
+        passwordHash: FIXTURE_PASSWORD_HASH,
+      },
+    })
+    checkUserId = user.id
+    await owner.membership.create({
+      data: {
+        userId: checkUserId,
+        organizationId,
+        role: 'ADMIN',
+        isDefault: true,
+      },
+    })
+  })
+
+  afterAll(async () => {
+    await owner.passwordResetToken.deleteMany({
+      where: { userId: checkUserId },
+    })
+    await owner.loginAttempt.deleteMany({ where: { email: checkEmail } })
+    await owner.membership.deleteMany({ where: { userId: checkUserId } })
+    await owner.user.delete({ where: { id: checkUserId } }).catch(() => {})
+  })
+
+  it('is refused a reset, and nothing is written', async () => {
+    const outcome = await requestPasswordReset(app, checkEmail.toUpperCase(), {
+      ip: '203.0.113.7',
+    })
+    expect(outcome).toEqual({
+      token: null,
+      rateLimited: false,
+      checkAccount: true,
+    })
+    expect(
+      await owner.passwordResetToken.count({ where: { userId: checkUserId } }),
+    ).toBe(0)
+    expect(
+      await owner.loginAttempt.count({ where: { email: checkEmail } }),
+    ).toBe(0)
+  })
+
+  it('and a link written for one by hand is not redeemed', async () => {
+    const token = `check-token-${Date.now()}`
+    await owner.passwordResetToken.create({
+      data: {
+        userId: checkUserId,
+        tokenHash: await hashSessionToken(token),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    })
+    const outcome = await resetPassword(app, token, NEW_PASSWORD)
+    expect(outcome).toEqual({ ok: false, reason: 'check_account' })
+    const user = await owner.user.findUniqueOrThrow({
+      where: { id: checkUserId },
+      select: { passwordHash: true },
+    })
+    expect(user.passwordHash).toBe(FIXTURE_PASSWORD_HASH)
+    const stored = await owner.passwordResetToken.findFirstOrThrow({
+      where: { userId: checkUserId },
+      select: { usedAt: true },
+    })
+    expect(stored.usedAt).toBeNull()
+  })
+})
+
+describe('requesting a reset, continued', () => {
   it('issues nothing for a deactivated account', async () => {
     await owner.user.update({
       where: { id: userId },
