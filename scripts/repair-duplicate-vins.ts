@@ -7,6 +7,7 @@ import {
   VIN_REPAIR_RULING,
   type VinRepairUnit,
 } from '@/lib/vin-repair'
+import { CHECK_ACCOUNT_DOMAIN } from '@/lib/check-accounts'
 import { assertTenancy } from './datatruck-tenancy'
 
 // ---------------------------------------------------------------------------
@@ -93,8 +94,14 @@ async function main(): Promise<void> {
     // this is, and the user agent names the script. With no OWNER, or more
     // than one, it refuses rather than pick. A preview writes nothing, so it
     // needs nobody.
+    // The owner's CHECK account (dev only, TMS §6.8 v11.65) is an OWNER
+    // membership too, and is nobody: it is not counted, and never attributed.
     const owners = await db.membership.findMany({
-      where: { organizationId: tenancy.organizationId, role: 'OWNER' },
+      where: {
+        organizationId: tenancy.organizationId,
+        role: 'OWNER',
+        user: { email: { not: { endsWith: `@${CHECK_ACCOUNT_DOMAIN}` } } },
+      },
       select: { userId: true, user: { select: { name: true } } },
     })
     if (WRITE && owners.length !== 1) {

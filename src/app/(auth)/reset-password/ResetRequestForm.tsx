@@ -6,7 +6,10 @@ import { Input } from '@/components/ui/Input'
 import { requestResetAction, type ResetRequestState } from '../reset-actions'
 
 interface Props {
-  labels: Record<'email' | 'send' | 'sent' | 'rateLimited', string>
+  labels: Record<
+    'email' | 'send' | 'sent' | 'rateLimited' | 'checkAccount',
+    string
+  >
 }
 
 const INITIAL: ResetRequestState = { status: 'idle' }
@@ -37,6 +40,11 @@ export function ResetRequestForm({ labels }: Props) {
       {state.status === 'rate_limited' ? (
         <p role="alert" className="text-base text-danger">
           {labels.rateLimited}
+        </p>
+      ) : null}
+      {state.status === 'check_account' ? (
+        <p role="alert" className="text-base text-danger">
+          {labels.checkAccount}
         </p>
       ) : null}
       <Button type="submit" variant="primary" size="large" disabled={pending}>

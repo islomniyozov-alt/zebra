@@ -191,8 +191,10 @@ describe('the dev deploy ends with the rendered-page check', () => {
     expect(commandsOf(sweep).at(-1)).toBe(
       'node scripts/run-status.mjs --check deploy-sweep',
     )
-    // Six roles, or the sweep says NO <ROLE> CREDENTIALS and is NOT OK.
+    // Six check accounts, the owner's included (v11.65), or the sweep says
+    // NO <ROLE> CHECK ACCOUNT and is NOT OK.
     for (const role of [
+      'OWNER',
       'ADMIN',
       'MANAGER',
       'DISPATCHER',
@@ -200,12 +202,16 @@ describe('the dev deploy ends with the rendered-page check', () => {
       'DRIVER',
     ]) {
       expect(sweep).toContain(
-        `SEED_${role}_EMAIL: \${{ secrets.SEED_${role}_EMAIL }}`,
+        `SEED_CHECK_${role}_EMAIL: \${{ secrets.SEED_CHECK_${role}_EMAIL }}`,
       )
       expect(sweep).toContain(
-        `SEED_${role}_PASSWORD: \${{ secrets.SEED_${role}_PASSWORD }}`,
+        `SEED_CHECK_${role}_PASSWORD: \${{ secrets.SEED_CHECK_${role}_PASSWORD }}`,
       )
     }
+    // And no step hands the sweep a person's credentials under the old names.
+    expect(sweep).not.toMatch(
+      /SEED_(ADMIN|MANAGER|DISPATCHER|ACCOUNTING|DRIVER)_/,
+    )
     // The tail token, never the deploy token.
     expect(sweep).toContain(
       'CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_TAIL_TOKEN }}',

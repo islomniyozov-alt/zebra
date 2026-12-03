@@ -20,7 +20,7 @@ async function requestHost(): Promise<string | null> {
 const client = unauthenticatedDb
 
 export interface ResetRequestState {
-  status: 'idle' | 'sent' | 'rate_limited'
+  status: 'idle' | 'sent' | 'rate_limited' | 'check_account'
 }
 
 export async function requestResetAction(
@@ -31,6 +31,10 @@ export async function requestResetAction(
   const { ip } = await requestMetadata()
 
   const outcome = await requestPasswordReset(client(), email, { ip })
+  // A check account's password is the seed's (TMS §6.8, v11.65). Said in
+  // words, and decided by the domain alone, so it reveals nothing the
+  // address did not.
+  if (outcome.checkAccount) return { status: 'check_account' }
   if (outcome.rateLimited) {
     // Logged because it is the OTHER way this request produces no email, and
     // without it a rate-limited attempt and a delivered one look identical in
@@ -91,7 +95,9 @@ export async function confirmResetAction(
     error:
       outcome.reason === 'too_short'
         ? 'auth.reset.tooShort'
-        : 'auth.reset.invalidToken',
+        : outcome.reason === 'check_account'
+          ? 'auth.reset.checkAccount'
+          : 'auth.reset.invalidToken',
     done: false,
   }
 }

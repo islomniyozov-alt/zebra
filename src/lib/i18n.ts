@@ -887,6 +887,8 @@ const en = {
   'auth.reset.tooShort': 'Use at least twelve characters.',
   'auth.reset.invalidToken':
     'That reset link has expired or has already been used.',
+  'auth.reset.checkAccount':
+    'This is a check account. Its password is set by the seed and cannot be reset.',
   'auth.reset.done': 'Password changed. Sign in with the new one.',
   'auth.backToSignIn': 'Back to sign in',
 
@@ -4543,6 +4545,8 @@ const ru: Dictionary = {
   'auth.reset.tooShort': 'Используйте не менее двенадцати символов.',
   'auth.reset.invalidToken':
     'Срок действия ссылки истёк или она уже использована.',
+  'auth.reset.checkAccount':
+    'Это служебная учётная запись для проверок. Её пароль задаётся при заполнении базы и не сбрасывается.',
   'auth.reset.done': 'Пароль изменён. Войдите с новым паролем.',
   'auth.backToSignIn': 'Вернуться ко входу',
 

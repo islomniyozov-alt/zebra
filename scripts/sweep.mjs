@@ -45,6 +45,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { describeReadBack, readBackHyperdrive } from './hyperdrive-config.mjs'
+import { checkAccountFor } from './check-credentials.mjs'
 import { measureShells, reportShells } from './shell-height.mjs'
 import { measureTracker, reportTracker } from './tracker-render.mjs'
 import { chromium } from 'playwright'
@@ -215,7 +216,7 @@ async function resolveIds(pool) {
     `select m."organizationId" from "Membership" m
        join "User" u on u.id = m."userId"
       where u.email = $1 limit 1`,
-    [process.env.SEED_OWNER_EMAIL],
+    [process.env.SEED_CHECK_OWNER_EMAIL],
   )
   const organizationId = who[0]?.organizationId
   if (!organizationId) {
@@ -498,7 +499,9 @@ export async function warmUp(
 /** The roles the sweep signs in as, and the matrix's column for each. */
 /**
  * Every role in `enum Role`, each a column of §6.8 (extended 2026-10-10), and
- * the environment variables its seed account signs in with.
+ * the environment variables its CHECK account signs in with (v11.65, owner's
+ * ruling 2026-12-02): `SEED_CHECK_<ROLE>_EMAIL` / `_PASSWORD`, an address on
+ * the check domain or nothing. Never the owner's account, never a person's.
  */
 export const MATRIX_ROLES = [
   'owner',
@@ -509,10 +512,7 @@ export const MATRIX_ROLES = [
   'driver',
 ]
 
-export const credentialsFor = (role, env) => ({
-  email: env[`SEED_${role.toUpperCase()}_EMAIL`],
-  password: env[`SEED_${role.toUpperCase()}_PASSWORD`],
-})
+export const credentialsFor = (role, env) => checkAccountFor(role, env)
 
 /**
  * §6.8's table, read from the design system itself: the rows between the two
@@ -959,13 +959,14 @@ async function sweep() {
   const browser = await chromium.launch(
     process.env.SHOT_CHROME ? { executablePath: process.env.SHOT_CHROME } : {},
   )
-  const signIn = async (email, password, label) => {
-    if (!email || !password) {
+  const signIn = async (credentials, label) => {
+    if (!credentials.ok) {
       console.error(
-        `NO ${label} CREDENTIALS (SEED_${label}_EMAIL / SEED_${label}_PASSWORD). Nothing swept. NOT OK.`,
+        `NO ${label} CHECK ACCOUNT: ${credentials.reason} Nothing swept. NOT OK.`,
       )
       process.exit(1)
     }
+    const { email, password } = credentials
     // ONE RETRY PER ROLE, AND THE ROLE IS NAMED. Owner's brief, 2026-10-11:
     // two deployed sweeps stalled at sign-in with Playwright's bare timeout,
     // which said nothing about WHICH of six accounts stalled, and a re-run
@@ -1135,8 +1136,10 @@ async function sweep() {
   /** One session per role, the owner's first: it is also the classic sweep's. */
   const cookies = {}
   for (const role of MATRIX_ROLES) {
-    const { email, password } = credentialsFor(role, process.env)
-    cookies[role] = await signIn(email, password, role.toUpperCase())
+    cookies[role] = await signIn(
+      credentialsFor(role, process.env),
+      role.toUpperCase(),
+    )
   }
   const cookie = cookies.owner
   await browser.close()

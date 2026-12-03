@@ -139,19 +139,22 @@ describe('which credentials a verification run uses', () => {
     }
   })
 
-  it('and does use the seed owner for dev', () => {
+  it('and uses the owner CHECK account for dev, never the owner (v11.65)', () => {
     // The pair: the refusal above is about production, not about the resolver
-    // being unable to find anything.
+    // being unable to find anything. Since 2026-12-02 dev signs in as the
+    // owner's check account: the owner reset a forgotten password on dev and
+    // every check holding SEED_OWNER_* failed.
     const resolved = (
       credentialsFor as (base: string) => {
         ok: boolean
         source?: string
       }
     )(dev)
-    if (process.env.SEED_OWNER_PASSWORD) {
+    if (process.env.SEED_CHECK_OWNER_PASSWORD) {
       expect(resolved.ok).toBe(true)
-      expect(resolved.source).toBe('SEED_OWNER_*')
+      expect(resolved.source).toBe('SEED_CHECK_OWNER_*')
     }
+    expect(resolved.source).not.toBe('SEED_OWNER_*')
   })
 })
 

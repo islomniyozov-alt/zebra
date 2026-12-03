@@ -364,8 +364,8 @@ jobs:
 
       # ── THE NIGHTLY SWEEP, ON THE SCHEDULE ONLY ───────────────────────
       #
-      # `npm run sweep` signs in to dev's worker as the seed owner (already
-      # in `.env` above), resolves every `[id]` route through the database —
+      # `npm run sweep` signs in to dev's worker as the six check accounts
+      # (SEED_CHECK_<ROLE>_*, TMS §6.8 v11.65 — never the owner), resolves every `[id]` route through the database —
       # the per-run fork carries dev's rows, so the ids are dev's — and
       # fetches every page with and without the session. The verdict is
       # read back from the status file: `|| true` on the run is what lets
@@ -377,20 +377,22 @@ jobs:
         # so it has failed by name every night since 2026-10-10 on a runner
         # holding only the owner's credentials and a deploy-scoped token.
         # These are the names it needs as repository secrets; an unset one
-        # arrives empty and the sweep says "NO <ROLE> CREDENTIALS … NOT OK".
+        # arrives empty and the sweep says "NO <ROLE> CHECK ACCOUNT … NOT OK".
         # The tail token is its own secret so the deploy token's scope does
         # not have to grow: Workers Tail read on the dev worker is enough.
         env:
-          SEED_ADMIN_EMAIL: ${{ secrets.SEED_ADMIN_EMAIL }}
-          SEED_ADMIN_PASSWORD: ${{ secrets.SEED_ADMIN_PASSWORD }}
-          SEED_MANAGER_EMAIL: ${{ secrets.SEED_MANAGER_EMAIL }}
-          SEED_MANAGER_PASSWORD: ${{ secrets.SEED_MANAGER_PASSWORD }}
-          SEED_DISPATCHER_EMAIL: ${{ secrets.SEED_DISPATCHER_EMAIL }}
-          SEED_DISPATCHER_PASSWORD: ${{ secrets.SEED_DISPATCHER_PASSWORD }}
-          SEED_ACCOUNTING_EMAIL: ${{ secrets.SEED_ACCOUNTING_EMAIL }}
-          SEED_ACCOUNTING_PASSWORD: ${{ secrets.SEED_ACCOUNTING_PASSWORD }}
-          SEED_DRIVER_EMAIL: ${{ secrets.SEED_DRIVER_EMAIL }}
-          SEED_DRIVER_PASSWORD: ${{ secrets.SEED_DRIVER_PASSWORD }}
+          SEED_CHECK_OWNER_EMAIL: ${{ secrets.SEED_CHECK_OWNER_EMAIL }}
+          SEED_CHECK_OWNER_PASSWORD: ${{ secrets.SEED_CHECK_OWNER_PASSWORD }}
+          SEED_CHECK_ADMIN_EMAIL: ${{ secrets.SEED_CHECK_ADMIN_EMAIL }}
+          SEED_CHECK_ADMIN_PASSWORD: ${{ secrets.SEED_CHECK_ADMIN_PASSWORD }}
+          SEED_CHECK_MANAGER_EMAIL: ${{ secrets.SEED_CHECK_MANAGER_EMAIL }}
+          SEED_CHECK_MANAGER_PASSWORD: ${{ secrets.SEED_CHECK_MANAGER_PASSWORD }}
+          SEED_CHECK_DISPATCHER_EMAIL: ${{ secrets.SEED_CHECK_DISPATCHER_EMAIL }}
+          SEED_CHECK_DISPATCHER_PASSWORD: ${{ secrets.SEED_CHECK_DISPATCHER_PASSWORD }}
+          SEED_CHECK_ACCOUNTING_EMAIL: ${{ secrets.SEED_CHECK_ACCOUNTING_EMAIL }}
+          SEED_CHECK_ACCOUNTING_PASSWORD: ${{ secrets.SEED_CHECK_ACCOUNTING_PASSWORD }}
+          SEED_CHECK_DRIVER_EMAIL: ${{ secrets.SEED_CHECK_DRIVER_EMAIL }}
+          SEED_CHECK_DRIVER_PASSWORD: ${{ secrets.SEED_CHECK_DRIVER_PASSWORD }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_TAIL_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
@@ -537,16 +539,18 @@ jobs:
       - name: rendered pages after the dev deploy
         if: vars.CI_DEPLOY == 'true' && github.event_name != 'schedule' && github.event.inputs.sweep != 'true'
         env:
-          SEED_ADMIN_EMAIL: ${{ secrets.SEED_ADMIN_EMAIL }}
-          SEED_ADMIN_PASSWORD: ${{ secrets.SEED_ADMIN_PASSWORD }}
-          SEED_MANAGER_EMAIL: ${{ secrets.SEED_MANAGER_EMAIL }}
-          SEED_MANAGER_PASSWORD: ${{ secrets.SEED_MANAGER_PASSWORD }}
-          SEED_DISPATCHER_EMAIL: ${{ secrets.SEED_DISPATCHER_EMAIL }}
-          SEED_DISPATCHER_PASSWORD: ${{ secrets.SEED_DISPATCHER_PASSWORD }}
-          SEED_ACCOUNTING_EMAIL: ${{ secrets.SEED_ACCOUNTING_EMAIL }}
-          SEED_ACCOUNTING_PASSWORD: ${{ secrets.SEED_ACCOUNTING_PASSWORD }}
-          SEED_DRIVER_EMAIL: ${{ secrets.SEED_DRIVER_EMAIL }}
-          SEED_DRIVER_PASSWORD: ${{ secrets.SEED_DRIVER_PASSWORD }}
+          SEED_CHECK_OWNER_EMAIL: ${{ secrets.SEED_CHECK_OWNER_EMAIL }}
+          SEED_CHECK_OWNER_PASSWORD: ${{ secrets.SEED_CHECK_OWNER_PASSWORD }}
+          SEED_CHECK_ADMIN_EMAIL: ${{ secrets.SEED_CHECK_ADMIN_EMAIL }}
+          SEED_CHECK_ADMIN_PASSWORD: ${{ secrets.SEED_CHECK_ADMIN_PASSWORD }}
+          SEED_CHECK_MANAGER_EMAIL: ${{ secrets.SEED_CHECK_MANAGER_EMAIL }}
+          SEED_CHECK_MANAGER_PASSWORD: ${{ secrets.SEED_CHECK_MANAGER_PASSWORD }}
+          SEED_CHECK_DISPATCHER_EMAIL: ${{ secrets.SEED_CHECK_DISPATCHER_EMAIL }}
+          SEED_CHECK_DISPATCHER_PASSWORD: ${{ secrets.SEED_CHECK_DISPATCHER_PASSWORD }}
+          SEED_CHECK_ACCOUNTING_EMAIL: ${{ secrets.SEED_CHECK_ACCOUNTING_EMAIL }}
+          SEED_CHECK_ACCOUNTING_PASSWORD: ${{ secrets.SEED_CHECK_ACCOUNTING_PASSWORD }}
+          SEED_CHECK_DRIVER_EMAIL: ${{ secrets.SEED_CHECK_DRIVER_EMAIL }}
+          SEED_CHECK_DRIVER_PASSWORD: ${{ secrets.SEED_CHECK_DRIVER_PASSWORD }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_TAIL_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |

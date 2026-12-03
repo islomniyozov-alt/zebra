@@ -267,10 +267,9 @@ async function main() {
   const roles = role === ALL_ROLES ? MATRIX_ROLES : [role]
   const credentials = new Map()
   for (const name of roles) {
-    const { email, password } = credentialsFor(name, process.env)
-    if (!email || !password)
-      throw new Error(`isolate-probe: no SEED_${name.toUpperCase()}_* in .env`)
-    credentials.set(name, { email, password })
+    const account = credentialsFor(name, process.env)
+    if (!account.ok) throw new Error(`isolate-probe: ${account.reason}`)
+    credentials.set(name, { email: account.email, password: account.password })
   }
 
   // ── the fixed route set, in the table's order ──────────────────────────

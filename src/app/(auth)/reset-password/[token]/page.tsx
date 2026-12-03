@@ -28,6 +28,7 @@ export default async function ResetConfirmPage({
           'auth.reset.mismatch': t('auth.reset.mismatch'),
           'auth.reset.tooShort': t('auth.reset.tooShort'),
           'auth.reset.invalidToken': t('auth.reset.invalidToken'),
+          'auth.reset.checkAccount': t('auth.reset.checkAccount'),
         }}
       />
       <Link

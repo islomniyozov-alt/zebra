@@ -6,6 +6,7 @@ import {
   revokeAllSessionsForUser,
 } from './session'
 import { normalizeEmail, RATE_LIMIT, type AuthDb } from './auth'
+import { isCheckAccount } from './check-accounts'
 
 // ---------------------------------------------------------------------------
 // PASSWORD RESET (§11.6)
@@ -47,6 +48,12 @@ export interface ResetRequestOutcome {
    */
   token: string | null
   rateLimited: boolean
+  /**
+   * The address is a check account's (TMS §6.8, v11.65): refused before
+   * anything is read or written, and said so. Decided by the domain alone, so
+   * it tells nobody whether an account exists — the domain says it already.
+   */
+  checkAccount: boolean
 }
 
 export async function requestPasswordReset(
@@ -55,6 +62,9 @@ export async function requestPasswordReset(
   metadata: { ip?: string | null } = {},
 ): Promise<ResetRequestOutcome> {
   const normalized = normalizeEmail(email)
+  if (isCheckAccount(normalized)) {
+    return { token: null, rateLimited: false, checkAccount: true }
+  }
   const ip = metadata.ip ?? null
   const since = new Date(Date.now() - RATE_LIMIT.windowMs)
 
@@ -73,7 +83,7 @@ export async function requestPasswordReset(
   ])
 
   if (byEmail >= RATE_LIMIT.perEmail || byIp >= RATE_LIMIT.perIp) {
-    return { token: null, rateLimited: true }
+    return { token: null, rateLimited: true, checkAccount: false }
   }
 
   await db.loginAttempt.create({
@@ -93,7 +103,7 @@ export async function requestPasswordReset(
   // No such user, or a deactivated one. The caller gets the same answer either
   // way; there is simply nothing to send.
   if (!user || !user.isActive) {
-    return { token: null, rateLimited: false }
+    return { token: null, rateLimited: false, checkAccount: false }
   }
 
   const token = generateSessionToken()
@@ -106,7 +116,7 @@ export async function requestPasswordReset(
     },
   })
 
-  return { token, rateLimited: false }
+  return { token, rateLimited: false, checkAccount: false }
 }
 
 export type ResetFailure =
@@ -114,6 +124,7 @@ export type ResetFailure =
   | 'expired'
   | 'already_used'
   | 'too_short'
+  | 'check_account'
 
 export type ResetOutcome = { ok: true } | { ok: false; reason: ResetFailure }
 
@@ -135,13 +146,24 @@ export async function resetPassword(
 
   const record = await db.passwordResetToken.findUnique({
     where: { tokenHash: await hashSessionToken(token) },
-    select: { id: true, userId: true, expiresAt: true, usedAt: true },
+    select: {
+      id: true,
+      userId: true,
+      expiresAt: true,
+      usedAt: true,
+      user: { select: { email: true } },
+    },
   })
 
   if (!record) return { ok: false, reason: 'invalid_token' }
   if (record.usedAt !== null) return { ok: false, reason: 'already_used' }
   if (record.expiresAt.getTime() <= Date.now())
     return { ok: false, reason: 'expired' }
+  // A link for a check account is not redeemed, whoever issued it: the
+  // request refuses to issue one, and this is the same rule at the other end,
+  // for a row written before v11.65 or by hand (TMS §6.8).
+  if (isCheckAccount(record.user.email))
+    return { ok: false, reason: 'check_account' }
 
   // Mark used FIRST, and only where it is still unused. Two redemptions racing
   // both read usedAt === null above; this is the one that decides, because the

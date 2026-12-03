@@ -722,13 +722,33 @@ describe('the route matrix covers every protected page, and only those', () => {
     }
   })
 
-  it('credentials come from SEED_<ROLE>_EMAIL / _PASSWORD', () => {
+  it('credentials come from SEED_CHECK_<ROLE>_EMAIL / _PASSWORD (v11.65)', () => {
     expect(
       credentialsFor('accounting', {
-        SEED_ACCOUNTING_EMAIL: 'a@x.test',
-        SEED_ACCOUNTING_PASSWORD: 'p',
+        SEED_CHECK_ACCOUNTING_EMAIL: 'check-accounting@checks.zebra.test',
+        SEED_CHECK_ACCOUNTING_PASSWORD: 'p',
       }),
-    ).toEqual({ email: 'a@x.test', password: 'p' })
+    ).toMatchObject({
+      ok: true,
+      email: 'check-accounting@checks.zebra.test',
+      password: 'p',
+    })
+  })
+
+  it('never signs in as a person: the owner column refuses SEED_OWNER_* and any address off the check domain', () => {
+    // The 2026-12-02 failure: the owner column read SEED_OWNER_*, the owner
+    // reset a forgotten password, and every CI sweep failed at sign-in.
+    const owner = credentialsFor('owner', {
+      SEED_OWNER_EMAIL: 'owner@example.com',
+      SEED_OWNER_PASSWORD: 'p',
+    })
+    expect(owner.ok).toBe(false)
+    const person = credentialsFor('owner', {
+      SEED_CHECK_OWNER_EMAIL: 'owner@example.com',
+      SEED_CHECK_OWNER_PASSWORD: 'p',
+    })
+    expect(person.ok).toBe(false)
+    expect(person.reason).toMatch(/not a check account/)
   })
 
   it('refuses without markers rather than checking an empty matrix', () => {

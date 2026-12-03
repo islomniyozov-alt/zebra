@@ -3,6 +3,7 @@ import { neonConfig } from '@neondatabase/serverless'
 import { createPrismaClient } from '../src/lib/db'
 import { hashPassword } from '../src/lib/password'
 import { normalizeEmail } from '../src/lib/auth'
+import { isCheckAccount, CHECK_ACCOUNT_DOMAIN } from '../src/lib/check-accounts'
 import { assertProductionWrite, isProductionLabel } from './production-gate'
 import { readLatestMigrationNumber, readPersistedScopes } from './gate-readers'
 import type { PrismaClient, Role } from '../src/generated/prisma/client'
@@ -236,18 +237,24 @@ async function seedIsolationCounterpart(db: PrismaClient): Promise<void> {
 }
 
 /**
- * The sweep's role accounts (TMS-DESIGN-SYSTEM.md §6.8, 2026-10-10): one
- * member of the operating group per role other than the owner, across every
- * authority, so `scripts/sweep.mjs` can hold every page to the route matrix
- * as every role. NEVER SEEDED INTO PRODUCTION — called only beside the
+ * The check accounts (TMS-DESIGN-SYSTEM.md §6.8, v11.65; owner's ruling
+ * 2026-12-02): one member of the operating group per role, THE OWNER'S
+ * INCLUDED, across every authority, so `scripts/sweep.mjs`, CI and the shell
+ * and tracker checks hold every page to the route matrix as every role
+ * without signing in as a person. Until v11.65 the owner's column signed in
+ * as the owner, and the owner resetting a forgotten password on dev failed
+ * every CI sweep. NEVER SEEDED INTO PRODUCTION — called only beside the
  * isolation counterpart.
  *
- * The credentials come from `SEED_<ROLE>_EMAIL` / `SEED_<ROLE>_PASSWORD` and
- * no password is printed: the sweep reads the same variables, so there is
- * nothing to hand over. Re-seeding resets each password to the environment's,
- * which keeps the sweep's sign-in and the stored hash from drifting apart.
+ * The credentials come from `SEED_CHECK_<ROLE>_EMAIL` /
+ * `SEED_CHECK_<ROLE>_PASSWORD`, and an address off the check domain is
+ * REFUSED: the seed would otherwise reset a person's password to the
+ * environment's. No password is printed: the scripts read the same variables.
+ * Re-seeding resets each password, role and active flag to the environment's,
+ * which keeps the checks' sign-in and the stored hash from drifting apart.
  */
 const SWEEP_ROLES = [
+  'OWNER',
   'ADMIN',
   'MANAGER',
   'DISPATCHER',
@@ -261,20 +268,26 @@ async function seedSweepRoles(db: PrismaClient): Promise<void> {
     select: { id: true },
   })
   for (const role of SWEEP_ROLES) {
-    const email = process.env[`SEED_${role}_EMAIL`]
-    const password = process.env[`SEED_${role}_PASSWORD`]
-    if (!email || !password) {
+    const supplied = process.env[`SEED_CHECK_${role}_EMAIL`]
+    const password = process.env[`SEED_CHECK_${role}_PASSWORD`]
+    if (!supplied || !password) {
       console.log(
-        `  skipping the sweep ${role} — SEED_${role}_EMAIL / ` +
-          `SEED_${role}_PASSWORD not set`,
+        `  skipping the check ${role} — SEED_CHECK_${role}_EMAIL / ` +
+          `SEED_CHECK_${role}_PASSWORD not set`,
       )
       continue
     }
+    const email = normalizeEmail(supplied)
+    if (!isCheckAccount(email)) {
+      throw new Error(
+        `SEED_CHECK_${role}_EMAIL is not on @${CHECK_ACCOUNT_DOMAIN}. A check account is never a person's (TMS §6.8). Nothing more seeded.`,
+      )
+    }
     const passwordHash = await hashPassword(password)
-    const name = `Sweep ${role.charAt(0)}${role.slice(1).toLowerCase()}`
+    const name = `Check ${role.charAt(0)}${role.slice(1).toLowerCase()}`
     const user = await db.user.upsert({
       where: { email },
-      update: { passwordHash },
+      update: { passwordHash, name, isActive: true },
       create: { email, name, passwordHash, locale: 'en' },
     })
     await db.membership.upsert({
@@ -296,7 +309,7 @@ async function seedSweepRoles(db: PrismaClient): Promise<void> {
       },
     })
     console.log(
-      `  sweep ${role.toLowerCase()} ${email} — ${role}, all authorities`,
+      `  check ${role.toLowerCase()} ${email} — ${role}, all authorities`,
     )
     if (role === 'DRIVER')
       await seedSweepDriverRoster(db, organization.id, user.id)
@@ -508,7 +521,7 @@ async function main(): Promise<void> {
       console.log('  skipping the isolation counterpart — never in production')
     } else {
       await seedIsolationCounterpart(db)
-      // §6.8: the sweep's role accounts, on the same never-in-production side.
+      // §6.8: the check accounts, on the same never-in-production side.
       await seedSweepRoles(db)
     }
 

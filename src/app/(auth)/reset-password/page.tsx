@@ -20,6 +20,7 @@ export default async function ResetPasswordPage() {
           send: t('auth.reset.send'),
           sent: t('auth.reset.sent'),
           rateLimited: t('auth.rateLimited'),
+          checkAccount: t('auth.reset.checkAccount'),
         }}
       />
       <Link
