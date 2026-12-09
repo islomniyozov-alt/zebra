@@ -60,6 +60,36 @@ const inOrg = <T>(fn: (tx: TxClient) => Promise<T>): Promise<T> =>
     maxWaitMs: 20_000,
   })
 
+/** Who added each of a driver's deductions, read by Prisma, not by the CTE. */
+async function deductionAuthorsByHelpers(tx: TxClient, driverId: string) {
+  const rows = await tx.recurringDeduction.findMany({
+    where: { driverId },
+    select: { id: true },
+  })
+  const creates = await tx.auditLog.findMany({
+    where: {
+      entityType: 'RecurringDeduction',
+      entityId: { in: rows.map((row) => row.id) },
+      action: 'CREATE',
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { entityId: true, userId: true },
+  })
+  const users = await tx.user.findMany({
+    where: {
+      id: { in: creates.flatMap((c) => (c.userId ? [c.userId] : [])) },
+    },
+    select: { id: true, name: true },
+  })
+  const nameOf = new Map(users.map((user) => [user.id, user.name]))
+  const out: Record<string, string | null> = {}
+  for (const row of rows) {
+    const first = creates.find((c) => c.entityId === row.id && c.userId)
+    out[row.id] = first ? (nameOf.get(first.userId!) ?? null) : null
+  }
+  return out
+}
+
 /** What the page read before v11.07, read by read. */
 async function readByHelpers(
   tx: TxClient,
@@ -104,6 +134,8 @@ async function readByHelpers(
       where: { driverId: id },
       orderBy: [{ effectiveFrom: 'desc' }, { type: 'asc' }],
     }),
+    // TMS v11.66: who added each deduction — its first audit CREATE's user.
+    deductionAuthors: await deductionAuthorsByHelpers(tx, id),
     openingBalances: await tx.driverOpeningBalance.findMany({
       where: { driverId: id },
       orderBy: [{ year: 'desc' }, { category: 'asc' }],
