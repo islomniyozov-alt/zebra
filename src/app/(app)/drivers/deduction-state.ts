@@ -8,9 +8,18 @@ import type { MessageKey } from '@/lib/i18n'
 export interface DeductionState {
   error: MessageKey | null
   savedId: string | null
+  /**
+   * The Unposted batches the write recalculated, by number (or by period when
+   * a batch has none) — TMS §6.4 part 2 v11.66. The panel names them.
+   */
+  refreshed: string[]
 }
 
-export const DEDUCTION_INITIAL: DeductionState = { error: null, savedId: null }
+export const DEDUCTION_INITIAL: DeductionState = {
+  error: null,
+  savedId: null,
+  refreshed: [],
+}
 
 export interface OpeningState {
   error: MessageKey | null

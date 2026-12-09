@@ -3,11 +3,12 @@
 import { revalidatePath } from 'next/cache'
 import { withCurrentOrg } from '@/lib/auth-context'
 import {
-  closeRecurringDeduction,
-  saveRecurringDeduction,
-  updateRecurringDeduction,
-} from '@/lib/driver-deductions'
+  editDeduction,
+  endDeduction,
+  saveDeduction,
+} from '@/lib/deduction-change'
 import { MoneyFormatError, parseMoneyToCents } from '@/lib/money'
+import { SETTLEMENT_BATCH_TIMEOUT_MS } from '@/lib/settlement-batch'
 import { normalizeTypedDate, utcMidnight } from '@/lib/typed-date'
 import type { ChargeState } from './state'
 import type { DeductionCadence } from '@/lib/deductions'
@@ -19,7 +20,9 @@ import type { MessageKey } from '@/lib/i18n'
 // rule, and not a style preference: an action body runs behind `withCurrentOrg`,
 // so a rule written here could only be tested by standing up the whole auth
 // context, which nobody does. Every refusal below is `driver-deductions.ts`
-// speaking, and that file has its own suite.
+// speaking, and that file has its own suite. Each write goes through
+// `deduction-change.ts`, which recalculates the Unposted drafts it touches
+// (TMS §6.4 part 2 v11.66), the same as the driver's own panel.
 //
 // BOTH PATHS ARE REVALIDATED. A charge shows on this cross-driver list AND on
 // the driver's own page; writing here and refreshing only this screen would leave
@@ -77,18 +80,22 @@ export async function addChargeAction(
   const from = normalizeTypedDate(text(formData, 'effectiveFrom'))
   if (!from) return { error: 'deduction.error.badDates', savedId: null }
 
-  const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
-    saveRecurringDeduction(tx, driverId, {
-      type: text(formData, 'type'),
-      description: text(formData, 'description') || null,
-      amountCents,
-      cadence,
-      monthlyTotalCents,
-      targetCents,
-      effectiveFrom: utcMidnight(from),
-      effectiveTo: null,
-      notes: null,
-    }),
+  const outcome = await withCurrentOrg(
+    'update',
+    'driver.pay',
+    (tx) =>
+      saveDeduction(tx, driverId, {
+        type: text(formData, 'type'),
+        description: text(formData, 'description') || null,
+        amountCents,
+        cadence,
+        monthlyTotalCents,
+        targetCents,
+        effectiveFrom: utcMidnight(from),
+        effectiveTo: null,
+        notes: null,
+      }),
+    { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
   )
 
   if (!outcome.ok) {
@@ -121,13 +128,17 @@ export async function editChargeAction(
     return { error: 'deduction.error.badAmount', savedId: null }
   }
 
-  const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
-    updateRecurringDeduction(tx, chargeId, {
-      amountCents,
-      monthlyTotalCents,
-      targetCents,
-      description: text(formData, 'description') || null,
-    }),
+  const outcome = await withCurrentOrg(
+    'update',
+    'driver.pay',
+    (tx) =>
+      editDeduction(tx, chargeId, {
+        amountCents,
+        monthlyTotalCents,
+        targetCents,
+        description: text(formData, 'description') || null,
+      }),
+    { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
   )
 
   if (!outcome.ok) {
@@ -149,8 +160,11 @@ export async function closeChargeAction(
   const on = normalizeTypedDate(text(formData, 'effectiveTo'))
   if (!on) return { error: 'deduction.error.badDates', savedId: null }
 
-  const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
-    closeRecurringDeduction(tx, chargeId, utcMidnight(on)),
+  const outcome = await withCurrentOrg(
+    'update',
+    'driver.pay',
+    (tx) => endDeduction(tx, chargeId, utcMidnight(on)),
+    { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
   )
   if (!outcome.ok) {
     return {

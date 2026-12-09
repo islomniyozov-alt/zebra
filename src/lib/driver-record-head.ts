@@ -95,6 +95,11 @@ export interface DriverRecordHead {
   trailers: { id: string; unitNumber: string }[]
   payRules: PayRuleRow[]
   deductions: RecurringDeduction[]
+  /**
+   * Who added each deduction, by id — its audit CREATE row's user (TMS §6.4
+   * part 2 v11.66), null when no audited write made it (a seed, an import).
+   */
+  deductionAuthors: Record<string, string | null>
   openingBalances: DriverOpeningBalance[]
   onTimeRate: OnTimeRate
   dqf: DqfFacts
@@ -136,6 +141,7 @@ interface HeadRow {
   trailers: Json[]
   pay_rules: Json[]
   deductions: Json[]
+  deduction_authors: Json[]
   opening: Json[]
   on_time: Json[]
   dqf_drivers: DqfDriverSqlRow[]
@@ -187,6 +193,16 @@ export async function readDriverRecordHead(
     deductions AS (
       SELECT r.*, r.type AS type_order FROM "RecurringDeduction" r
        WHERE r."driverId" = ${id}
+    ),
+    -- §6.4 part 2 v11.66: who added each deduction, its audit CREATE row.
+    deduction_authors AS (
+      SELECT r.id,
+             (SELECT u.name FROM "AuditLog" a JOIN "User" u ON u.id = a."userId"
+               WHERE a."organizationId" = r."organizationId"
+                 AND a."entityType" = 'RecurringDeduction' AND a."entityId" = r.id
+                 AND a.action::text = 'CREATE'
+               ORDER BY a."createdAt", a.id LIMIT 1) AS created_by
+        FROM "RecurringDeduction" r WHERE r."driverId" = ${id}
     ),
     opening AS (
       SELECT o.*, o.category AS category_order FROM "DriverOpeningBalance" o
@@ -300,6 +316,7 @@ export async function readDriverRecordHead(
       ${agg('trailers', 'x."unitNumber", x.id')},
       ${agg('pay_rules', 'x."effectiveFrom" DESC, x.id')},
       ${agg('deductions', 'x."effectiveFrom" DESC, x.type_order, x.id')},
+      ${agg('deduction_authors', 'x.id')},
       ${agg('opening', 'x.year DESC, x.category_order, x.id')},
       ${agg('on_time', 'x.arrived_at, x.window_end, x.scheduled_at')},
       ${agg('dqf_drivers', 'x.id')},
@@ -464,6 +481,12 @@ export async function readDriverRecordHead(
         strip(d, 'type_order'),
         DATE_FIELDS.RecurringDeduction,
       ),
+    ),
+    deductionAuthors: Object.fromEntries(
+      row.deduction_authors.map((a) => [
+        a.id as string,
+        (a.created_by as string | null) ?? null,
+      ]),
     ),
     openingBalances: row.opening.map((o) =>
       withDates<DriverOpeningBalance>(

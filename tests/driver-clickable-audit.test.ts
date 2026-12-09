@@ -41,9 +41,11 @@ describe('the dead controls, made live', () => {
 
   it('closing a deduction prints words, not the key', () => {
     const deductions = read('src/app/(app)/drivers/[id]/Deductions.tsx')
+    // Add, Edit (TMS v11.66) and End: each prints its refusal in words.
     expect(
       deductions.match(/translate\[state\.error\] \?\? state\.error/g),
-    ).toHaveLength(2)
+    ).toHaveLength(3)
+    expect(deductions.match(/\{state\.error\}/g)).toBeNull()
   })
 
   it('the Type funnel matches the words the cell shows', () => {

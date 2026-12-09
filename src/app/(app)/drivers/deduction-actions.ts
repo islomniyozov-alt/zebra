@@ -2,12 +2,15 @@
 
 import { revalidatePath } from 'next/cache'
 import { withCurrentOrg } from '@/lib/auth-context'
+import { saveOpeningBalance } from '@/lib/driver-deductions'
 import {
-  closeRecurringDeduction,
-  saveOpeningBalance,
-  saveRecurringDeduction,
-} from '@/lib/driver-deductions'
+  editDeduction,
+  endDeduction,
+  saveDeduction,
+  type RefreshedBatch,
+} from '@/lib/deduction-change'
 import { MoneyFormatError, parseMoneyToCents } from '@/lib/money'
+import { SETTLEMENT_BATCH_TIMEOUT_MS } from '@/lib/settlement-batch'
 import { normalizeTypedDate, utcMidnight } from '@/lib/typed-date'
 import type { DeductionState, OpeningState } from './deduction-state'
 import type { DeductionCadence } from '@/lib/deductions'
@@ -51,6 +54,19 @@ const OPENING_ERRORS: Record<string, MessageKey> = {
 const text = (formData: FormData, key: string) =>
   String(formData.get(key) ?? '').trim()
 
+const failed = (error: MessageKey): DeductionState => ({
+  error,
+  savedId: null,
+  refreshed: [],
+})
+
+/** A recalculated batch by its number, or by its period when it has none. */
+const batchLabel = (batch: RefreshedBatch) =>
+  batch.batchNumber ??
+  `${batch.periodStart.toISOString().slice(0, 10)} – ${batch.periodEnd
+    .toISOString()
+    .slice(0, 10)}`
+
 export async function saveDeductionAction(
   driverId: string,
   _previous: DeductionState,
@@ -73,39 +89,94 @@ export async function saveDeductionAction(
     if (target !== '') targetCents = parseMoneyToCents(target)
   } catch (error) {
     if (!(error instanceof MoneyFormatError)) throw error
-    return { error: 'deduction.error.badAmount', savedId: null }
+    return failed('deduction.error.badAmount')
   }
 
   const from = normalizeTypedDate(text(formData, 'effectiveFrom'))
-  if (!from) return { error: 'deduction.error.badDates', savedId: null }
+  if (!from) return failed('deduction.error.badDates')
   const toTyped = text(formData, 'effectiveTo')
   const to = toTyped === '' ? null : normalizeTypedDate(toTyped)
-  if (toTyped !== '' && !to) {
-    return { error: 'deduction.error.badDates', savedId: null }
-  }
+  if (toTyped !== '' && !to) return failed('deduction.error.badDates')
 
-  const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
-    saveRecurringDeduction(tx, driverId, {
-      type: text(formData, 'type'),
-      description: text(formData, 'description') || null,
-      amountCents,
-      cadence,
-      monthlyTotalCents,
-      targetCents,
-      effectiveFrom: utcMidnight(from),
-      effectiveTo: to ? utcMidnight(to) : null,
-      notes: text(formData, 'notes') || null,
-    }),
+  const outcome = await withCurrentOrg(
+    'update',
+    'driver.pay',
+    (tx) =>
+      saveDeduction(tx, driverId, {
+        type: text(formData, 'type'),
+        description: text(formData, 'description') || null,
+        amountCents,
+        cadence,
+        monthlyTotalCents,
+        targetCents,
+        effectiveFrom: utcMidnight(from),
+        effectiveTo: to ? utcMidnight(to) : null,
+        notes: text(formData, 'notes') || null,
+      }),
+    { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
   )
 
   if (!outcome.ok) {
-    return {
-      error: DEDUCTION_ERRORS[outcome.reason] ?? 'deduction.error.badAmount',
-      savedId: null,
-    }
+    return failed(
+      DEDUCTION_ERRORS[outcome.reason] ?? 'deduction.error.badAmount',
+    )
   }
   revalidatePath(`/drivers/${driverId}`)
-  return { error: null, savedId: outcome.deductionId }
+  return {
+    error: null,
+    savedId: outcome.deductionId,
+    refreshed: outcome.refreshed.map(batchLabel),
+  }
+}
+
+/** Change a deduction's figures, description and notes (TMS v11.66). */
+export async function editDeductionAction(
+  driverId: string,
+  deductionId: string,
+  _previous: DeductionState,
+  formData: FormData,
+): Promise<DeductionState> {
+  let amountCents: number
+  let monthlyTotalCents: number | null = null
+  let targetCents: number | null = null
+  try {
+    amountCents = parseMoneyToCents(text(formData, 'amount'))
+    const monthly = text(formData, 'monthlyTotal')
+    if (monthly !== '') monthlyTotalCents = parseMoneyToCents(monthly)
+    const target = text(formData, 'target')
+    if (target !== '') targetCents = parseMoneyToCents(target)
+  } catch (error) {
+    if (!(error instanceof MoneyFormatError)) throw error
+    return failed('deduction.error.badAmount')
+  }
+
+  const outcome = await withCurrentOrg(
+    'update',
+    'driver.pay',
+    (tx) =>
+      editDeduction(tx, deductionId, {
+        amountCents,
+        monthlyTotalCents,
+        targetCents,
+        description: text(formData, 'description') || null,
+        notes: text(formData, 'notes') || null,
+      }),
+    { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
+  )
+  if (!outcome.ok) {
+    return failed(
+      DEDUCTION_ERRORS[outcome.reason] ??
+        (outcome.reason === 'not_found'
+          ? 'deduction.error.driverNotFound'
+          : 'deduction.error.badAmount'),
+    )
+  }
+  revalidatePath(`/drivers/${driverId}`)
+  return {
+    error: null,
+    savedId: deductionId,
+    refreshed: outcome.refreshed.map(batchLabel),
+  }
 }
 
 export async function closeDeductionAction(
@@ -115,22 +186,27 @@ export async function closeDeductionAction(
   formData: FormData,
 ): Promise<DeductionState> {
   const on = normalizeTypedDate(text(formData, 'effectiveTo'))
-  if (!on) return { error: 'deduction.error.badDates', savedId: null }
+  if (!on) return failed('deduction.error.badDates')
 
-  const outcome = await withCurrentOrg('update', 'driver.pay', (tx) =>
-    closeRecurringDeduction(tx, deductionId, utcMidnight(on)),
+  const outcome = await withCurrentOrg(
+    'update',
+    'driver.pay',
+    (tx) => endDeduction(tx, deductionId, utcMidnight(on)),
+    { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
   )
   if (!outcome.ok) {
-    return {
-      error:
-        outcome.reason === 'not_found'
-          ? 'deduction.error.driverNotFound'
-          : 'deduction.error.badDates',
-      savedId: null,
-    }
+    return failed(
+      outcome.reason === 'not_found'
+        ? 'deduction.error.driverNotFound'
+        : 'deduction.error.badDates',
+    )
   }
   revalidatePath(`/drivers/${driverId}`)
-  return { error: null, savedId: deductionId }
+  return {
+    error: null,
+    savedId: deductionId,
+    refreshed: outcome.refreshed.map(batchLabel),
+  }
 }
 
 export async function saveOpeningBalanceAction(

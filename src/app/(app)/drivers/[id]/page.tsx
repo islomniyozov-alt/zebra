@@ -64,7 +64,7 @@ import type { ComplianceType } from '@/generated/prisma/client'
 import { CdlReader } from './CdlReader'
 import { MedicalCertUpload } from '../../safety/MedicalCertUpload'
 import { medLabels } from '../../safety/med-labels'
-import { formatCents } from '@/lib/money'
+import { centsToInput, formatCents } from '@/lib/money'
 import { DriverMainForm, type DriverMainSection } from './DriverMainForm'
 import { DriverPhoto } from './DriverPhoto'
 import { photoOf, tenureOf } from '@/lib/driver-main'
@@ -219,6 +219,7 @@ export default async function EditDriverPage({
         trailers: head.trailers,
         payRules: head.payRules,
         deductions: head.deductions,
+        deductionAuthors: head.deductionAuthors,
         openingBalances: head.openingBalances,
         onTimeRate: head.onTimeRate,
         dqf: head.dqf,
@@ -266,6 +267,7 @@ export default async function EditDriverPage({
     trailers,
     payRules,
     deductions,
+    deductionAuthors,
     openingBalances,
     onTimeRate,
     dqf,
@@ -448,6 +450,19 @@ export default async function EditDriverPage({
     from: day(row.effectiveFrom) ?? '—',
     to: day(row.effectiveTo),
     isRunning: row.effectiveTo === null,
+    // §6.4 part 2 v11.66 — the row says everything that was saved, and who.
+    cadence:
+      row.cadence === 'MONTHLY_SPLIT_WEEKLY'
+        ? t('deduction.cadence.monthly')
+        : t('deduction.cadence.weekly'),
+    notes: row.notes,
+    addedBy: deductionAuthors[row.id] ?? null,
+    addedOn: day(row.createdAt) ?? '—',
+    isSplit: row.cadence === 'MONTHLY_SPLIT_WEEKLY',
+    amountInput: centsToInput(row.amountCents),
+    monthlyTotalInput:
+      row.monthlyTotalCents === null ? '' : centsToInput(row.monthlyTotalCents),
+    targetInput: row.targetCents === null ? '' : centsToInput(row.targetCents),
   }))
 
   const openingViews: OpeningRowView[] = openingBalances.map((row) => ({
@@ -1256,6 +1271,14 @@ export default async function EditDriverPage({
                 close: t('deduction.close'),
                 closeHint: t('deduction.closeHint'),
                 none: t('deduction.none'),
+                edit: t('deduction.edit'),
+                saveEdit: t('deduction.saveEdit'),
+                cancel: t('deduction.cancel'),
+                addedBy: t('deduction.addedBy'),
+                addedOn: t('deduction.addedOn'),
+                saved: t('deduction.saved'),
+                recalculated: t('deduction.recalculated'),
+                noBatch: t('deduction.noBatch'),
               }}
             />
           </div>

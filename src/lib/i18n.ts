@@ -3110,10 +3110,20 @@ const en = {
   'deduction.open': 'running',
   'deduction.notes': 'Notes',
   'deduction.save': 'Save deduction',
-  'deduction.close': 'Stop',
+  'deduction.close': 'End',
   'deduction.closeHint':
-    'Stops on this date. The row stays, so past statements still explain themselves.',
+    'Ends on this date. The row stays, so past statements still explain themselves.',
   'deduction.none': 'Nothing comes off this driver yet.',
+  'deduction.edit': 'Edit',
+  'deduction.saveEdit': 'Save changes',
+  'deduction.cancel': 'Cancel',
+  'deduction.addedBy': 'Added by {name} on {date}',
+  'deduction.addedOn': 'Added on {date}',
+  'deduction.saved': 'Saved.',
+  'deduction.recalculated':
+    'Recalculated on the Unposted statements in {batches}.',
+  'deduction.noBatch':
+    'No Unposted batch covers its days yet; the next one opened will carry it.',
   'deduction.error.driverNotFound': 'That driver is not on file.',
   'deduction.error.unknownType':
     'That is not a deduction type this system runs.',
@@ -6752,10 +6762,20 @@ const ru: Dictionary = {
   'deduction.open': 'действует',
   'deduction.notes': 'Заметки',
   'deduction.save': 'Сохранить вычет',
-  'deduction.close': 'Остановить',
+  'deduction.close': 'Завершить',
   'deduction.closeHint':
-    'Остановится на эту дату. Запись остаётся, чтобы прошлые листы оставались объяснимыми.',
+    'Завершится на эту дату. Запись остаётся, чтобы прошлые листы оставались объяснимыми.',
   'deduction.none': 'С этого водителя пока ничего не удерживается.',
+  'deduction.edit': 'Изменить',
+  'deduction.saveEdit': 'Сохранить изменения',
+  'deduction.cancel': 'Отмена',
+  'deduction.addedBy': 'Добавил(а) {name}, {date}',
+  'deduction.addedOn': 'Добавлено {date}',
+  'deduction.saved': 'Сохранено.',
+  'deduction.recalculated':
+    'Пересчитано в непроведённых листах пакетов {batches}.',
+  'deduction.noBatch':
+    'Ни один непроведённый пакет пока не охватывает эти дни; следующий открытый пакет его включит.',
   'deduction.error.driverNotFound': 'Такого водителя нет.',
   'deduction.error.unknownType': 'Такой тип вычета система не ведёт.',
   'deduction.error.badAmount': 'Сумма должна быть деньгами больше нуля.',
