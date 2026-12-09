@@ -35,14 +35,10 @@ import { FilterBar } from '@/components/ui/FilterBar'
 import { Tabs } from '@/components/ui/Tabs'
 import { GridFooterNav } from '../../_grid/GridFooterNav'
 import { PageHeader } from '../../_grid/PageHeader'
-import { PeriodPicker } from '../../_charts/PeriodPicker'
-import { ALL_DATES, windowed } from '../../_grid/window-params'
-import {
-  DEFAULT_PERIOD,
-  isPeriodKey,
-  periodWindow,
-  type PeriodKey,
-} from '@/lib/rolling-period'
+import { listRange, windowed } from '../../_grid/window-params'
+import { PERIODS, isPeriodKey, periodWindow } from '@/lib/rolling-period'
+import { viewContext } from '@/lib/load-views'
+import { BatchFilters } from './BatchFilters'
 import { ColumnFunnel } from '../../_grid/ColumnFunnel'
 import { BulkStatus } from './BulkStatus'
 import { GridToolbar } from '../../_grid/GridToolbar'
@@ -466,19 +462,17 @@ export default async function PayrollPage({
 
   // ── THE TAB STRIP ────────────────────────────────────────────────────────
 
-  // ── ONE WINDOW CONTROL, THE SHARED ONE (§6.2.9) ──────────────────────
+  // ── NO PERIOD UNLESS ONE IS CHOSEN (§6.2.10 part 8, v11.67) ───────────
   //
-  // The picker replaces the from/to range, as on Invoices and Payments. It
-  // filters by the date each list already sorts on — `dateOf` in the shape —
-  // so the window means what the list already meant by a date.
-  //
-  // `?period=all` IS NO DATE FILTER, which is what a balance figure links to.
-  const allDates = raw.period === ALL_DATES
-  const period: PeriodKey =
+  // Owner's brief 2026-12-09: the default is every batch, newest first. A
+  // period preset (`?period=`) or a date range (`?from&to`), both by check
+  // date (`dateOf`), narrows the list only when chosen inside Filters; a
+  // preset wins over a range, and the control never writes both. Anything
+  // else — no parameter, the old `?period=all` — is no date filter.
+  const listWindow =
     typeof raw.period === 'string' && isPeriodKey(raw.period)
-      ? raw.period
-      : DEFAULT_PERIOD
-  const listWindow = allDates ? null : periodWindow(period, new Date())
+      ? periodWindow(raw.period, new Date())
+      : listRange(raw).window
 
   const tabHref = (key: string) => {
     const next = new URLSearchParams(search)
@@ -556,14 +550,19 @@ export default async function PayrollPage({
     return (
       <>
         {header}
-        <div className="flex flex-wrap items-center justify-end gap-z3 border-b border-border bg-surface px-gutter py-z2">
-          <PeriodPicker
-            legend={t('dash.period')}
+        <div className="flex flex-wrap items-center gap-z3 border-b border-border bg-surface px-gutter py-z2">
+          <BatchFilters
+            today={viewContext([], new Date()).today}
             labels={{
-              d7: t('dash.period.d7'),
-              w4: t('dash.period.w4'),
-              w13: t('dash.period.w13'),
-              w52: t('dash.period.w52'),
+              open: t('batches.filters'),
+              period: t('dash.period'),
+              range: t('batch.checkDate'),
+              from: t('loads.filter.range.from'),
+              to: t('loads.filter.range.to'),
+              clear: t('loads.filter.range.clear'),
+              periods: Object.fromEntries(
+                PERIODS.map((key) => [key, t(`dash.period.${key}`)]),
+              ) as Record<(typeof PERIODS)[number], string>,
             }}
           />
         </div>

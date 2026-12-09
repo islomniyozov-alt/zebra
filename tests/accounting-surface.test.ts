@@ -193,16 +193,16 @@ describe('the controls each list carries', () => {
     )
   })
 
-  it.each(['batches'] as const)(
-    '%s takes its window from the rolling picker instead',
-    (name) => {
-      const source = pageSource(name)
-      expect(source).toContain('<PeriodPicker')
-      // AND NOT BOTH. The two-window arrangement is what §6.2.8 forbids, so the
-      // absence is asserted rather than assumed from the presence above.
-      expect(source).not.toMatch(/\n\s+range=\{\{/)
-    },
-  )
+  // v11.67 (owner's brief 2026-12-09): BATCHES OPENS ON EVERY BATCH. The
+  // presets and the range moved inside Filters and apply only when chosen,
+  // so the page reads no default period and draws no picker on the row.
+  it('batches keeps its period and range inside Filters, with no default', () => {
+    const source = pageSource('batches')
+    expect(source).toContain('<BatchFilters')
+    expect(source).not.toContain('<PeriodPicker')
+    expect(source).not.toContain('DEFAULT_PERIOD')
+    expect(source).not.toMatch(/\n\s+range=\{\{/)
+  })
 
   // ── v11.64: THE LOADS LIST'S FROM – TO RANGE ON THREE LISTS ─────────────
   //

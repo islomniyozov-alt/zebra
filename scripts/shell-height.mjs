@@ -37,10 +37,9 @@ export const SHELL_VIEWPORTS = [
  */
 export const SHELL_PAGES = [
   '/dashboard',
-  // Invoices and Payments left in v11.64: their one chart import was the
-  // rolling picker, replaced by the date range control.
+  // Invoices and Payments left in v11.64, and Batches in v11.67: their one
+  // chart import was the rolling picker.
   '/accounting/reports',
-  '/payroll/batches',
   '/payroll/statements',
 ]
 
