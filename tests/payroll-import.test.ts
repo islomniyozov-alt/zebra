@@ -243,6 +243,23 @@ describe('payee → driver', () => {
 
   it('two drivers with one name is refused, never picked', () => {
     expect(match('SAME NAME')).toMatchObject({ kind: 'ambiguous' })
+    // In either order: "NAME SAME" is still the same two drivers.
+    expect(match('NAME SAME')).toMatchObject({ kind: 'ambiguous' })
+  })
+
+  it('a driver entered by hand matches the export’s last-name-first payee, exactly', () => {
+    // The export prints the surname first; the roster stores first + last.
+    expect(match('SULTONZODA YUSUF')).toEqual({ kind: 'name', driverId: 'd-3' })
+    expect(match('  yusuf   SULTONZODA ')).toEqual({
+      kind: 'name',
+      driverId: 'd-3',
+    })
+    // EXACT: one letter off is not a match, whichever order.
+    expect(match('SULTONZODI YUSUF').kind).toBe('unmatched')
+    // Last + first is the surname whole: "PAYEE TWO TEST" is d-2, but a
+    // shuffle of the words is neither order and matches nobody.
+    expect(match('PAYEE TWO TEST')).toEqual({ kind: 'name', driverId: 'd-2' })
+    expect(match('TWO PAYEE TEST').kind).toBe('unmatched')
   })
 
   it('an unmatched payee carries the closest names, word order ignored', () => {

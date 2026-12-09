@@ -29,6 +29,14 @@ import { assertTenancy } from './datatruck-tenancy'
 //   npx tsx --env-file=.env scripts/import-datatruck-payroll.ts --production --payees  the payee list only
 //   npx tsx --env-file=.env scripts/import-datatruck-payroll.ts --production --write --org cmsbsc82y0000nsvsa6yffuyh
 //
+// THE OWNER'S NUMBERS AS A GATE (2026-12-09): `--expect-batches N`,
+// `--expect-statements N` and `--require-matched` make a count that differs,
+// or any payee that would be CREATED, an open item — so the preview says
+// READY only on exactly those numbers with every payee matched, and `--write`
+// with the same flags refuses otherwise:
+//
+//   ... --production --expect-batches 269 --expect-statements 3101 --require-matched
+//
 // Credentials come from `.env` through `--env-file`; never source it in a shell.
 //
 // PREVIEW BY DEFAULT, AND THE PREVIEW SAYS EVERYTHING BY NAME: the
@@ -80,12 +88,34 @@ const ORG_ARG = (() => {
 // added, so it runs on a database that does not have migration 78 yet. The
 // owner maps the payees from it before the migration and the write.
 const PAYEES_ONLY = args.includes('--payees')
+const REQUIRE_MATCHED = args.includes('--require-matched')
+const countArg = (
+  flag: string,
+): { raw: string | null; value: number | null } => {
+  const at = args.indexOf(flag)
+  if (at < 0) return { raw: null, value: null }
+  const raw = args[at + 1] ?? ''
+  if (!/^\d+$/.test(raw)) {
+    console.error(
+      `${flag} takes a whole number, not "${raw}". Nothing was read.`,
+    )
+    process.exit(2)
+  }
+  return { raw, value: Number(raw) }
+}
+const EXPECT_BATCHES = countArg('--expect-batches')
+const EXPECT_STATEMENTS = countArg('--expect-statements')
 const KNOWN = new Set([
   '--write',
   '--production',
   '--payees',
   '--org',
   ORG_ARG ?? '',
+  '--require-matched',
+  '--expect-batches',
+  EXPECT_BATCHES.raw ?? '',
+  '--expect-statements',
+  EXPECT_STATEMENTS.raw ?? '',
 ])
 const unknown = args.filter((a) => !KNOWN.has(a))
 if (unknown.length > 0) {
@@ -306,6 +336,10 @@ async function main(): Promise<void> {
         }
         if (!company)
           open.push(`payee ${c.payee}: authority ${c.authority} has no Company`)
+        // 0 UNMATCHED REQUIRED: the owner added the missing drivers by hand,
+        // so a payee still left to create is a driver this run cannot find.
+        if (REQUIRE_MATCHED)
+          open.push(`payee ${c.payee} is unmatched (--require-matched)`)
       }
     }
     if (PAYEES_ONLY) {
@@ -450,6 +484,22 @@ async function main(): Promise<void> {
     console.log(`  sum of batch Amount     ${money(plan.batchAmountCents)}`)
     if (plan.statementNetCents !== plan.batchAmountCents) {
       open.push('statement Net Pay does not sum to batch Amount')
+    }
+    if (
+      EXPECT_BATCHES.value !== null &&
+      plan.batches.length !== EXPECT_BATCHES.value
+    ) {
+      open.push(
+        `${plan.batches.length} batches to import, ${EXPECT_BATCHES.value} expected (--expect-batches)`,
+      )
+    }
+    if (
+      EXPECT_STATEMENTS.value !== null &&
+      statements !== EXPECT_STATEMENTS.value
+    ) {
+      open.push(
+        `${statements} statements to import, ${EXPECT_STATEMENTS.value} expected (--expect-statements)`,
+      )
     }
 
     if (open.length > 0) {

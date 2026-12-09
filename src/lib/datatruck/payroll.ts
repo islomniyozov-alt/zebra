@@ -404,10 +404,15 @@ export function planPayroll(
 //   1. an alias the owner wrote (corpus file, never committed) — his word wins;
 //   2. the payee's nameKey → the Datatruck Driver ID(s) the driver exports
 //      give that name → the Zebra driver whose `externalId` is that ID;
-//   3. the payee's nameKey → a Zebra driver's own first + last name (hired
-//      after the September exports, entered by hand).
+//   3. the payee's nameKey → a Zebra driver's own name, first + last OR
+//      last + first (hired after the September exports, entered by hand).
+//      The export prints "SULTONZODA YUSUF"; the owner types "Yusuf
+//      Sultonzoda" (owner's instruction 2026-12-09: match by name as well as
+//      by Datatruck ID, exact and case-insensitive).
 //
-// EXACT KEYS ONLY, as every importer here (name-key.ts). Two candidates is a
+// EXACT KEYS ONLY, as every importer here (name-key.ts): the same words,
+// whitespace and case aside, in either of the two orders — never a near
+// spelling. Two candidates is a
 // refusal by name, never a pick. The closest names are SUGGESTIONS for the
 // owner to read, printed beside an unmatched payee and never used to match.
 // ---------------------------------------------------------------------------
@@ -425,6 +430,7 @@ export type PayeeMatch =
   | { kind: 'unmatched'; closest: { driver: RosterDriver; score: number }[] }
 
 const fullName = (d: RosterDriver) => `${d.firstName} ${d.lastName}`
+const reversedName = (d: RosterDriver) => `${d.lastName} ${d.firstName}`
 
 export function matchPayee(
   payee: string,
@@ -450,7 +456,9 @@ export function matchPayee(
     if (byId.length > 1) return { kind: 'ambiguous', candidates: byId }
   }
 
-  const byName = input.drivers.filter((d) => nameKey(fullName(d)) === key)
+  const byName = input.drivers.filter(
+    (d) => nameKey(fullName(d)) === key || nameKey(reversedName(d)) === key,
+  )
   if (byName.length === 1) return { kind: 'name', driverId: byName[0]!.id }
   if (byName.length > 1) return { kind: 'ambiguous', candidates: byName }
 
