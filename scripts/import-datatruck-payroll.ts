@@ -17,6 +17,7 @@ import { formatCents } from '@/lib/money'
 import { savePayrollCutover } from '@/lib/payroll-cutover'
 import { BATCH_SERIES, STATEMENT_SERIES } from '@/lib/settlement-number'
 import { assertTenancy } from './datatruck-tenancy'
+import { describeError, readChunked, readRetrying } from './neon-read-retry'
 
 // ---------------------------------------------------------------------------
 // DATATRUCK'S PAYROLL HISTORY INTO ZEBRA (TMS §6.2.10 part 9, owner's ruling
@@ -140,6 +141,12 @@ const DRIVER_EXPORTS = [
 const ALIAS_FILE = 'corpus/datatruck/payroll-payee-aliases.json'
 
 const ORGANIZATION_SLUG = 'zebra'
+/**
+ * Keys per IN (…) on the big existence reads; see neon-read-retry.ts. 200
+ * died on every attempt from Islom's network (dev, 2026-12-10); 25 and 50 both
+ * read clean, so 25 keeps the frame at half of what was seen to pass.
+ */
+const READ_CHUNK = 25
 /** Stated by the owner who ran the migration ritual, not discovered here. */
 const PRODUCTION_ORGANIZATION_ID = 'cmsbsc82y0000nsvsa6yffuyh'
 
@@ -223,12 +230,14 @@ async function main(): Promise<void> {
   const open: string[] = [...plan.refusals]
 
   try {
-    const tenancy = await assertTenancy(db, {
-      label: where.label,
-      host: where.host,
-      slug: ORGANIZATION_SLUG,
-      expectOrganizationId: where.expectOrganizationId,
-    })
+    const tenancy = await readRetrying('tenancy', () =>
+      assertTenancy(db, {
+        label: where.label,
+        host: where.host,
+        slug: ORGANIZATION_SLUG,
+        expectOrganizationId: where.expectOrganizationId,
+      }),
+    )
     const organizationId = tenancy.organizationId
 
     // ── AUTHORITIES ─────────────────────────────────────────────────────
@@ -257,10 +266,12 @@ async function main(): Promise<void> {
     }
 
     // ── PAYEES ──────────────────────────────────────────────────────────
-    const drivers: RosterDriver[] = await db.driver.findMany({
-      where: { organizationId },
-      select: { id: true, firstName: true, lastName: true, externalId: true },
-    })
+    const drivers: RosterDriver[] = await readRetrying('drivers', () =>
+      db.driver.findMany({
+        where: { organizationId },
+        select: { id: true, firstName: true, lastName: true, externalId: true },
+      }),
+    )
     const idsByName = datatruckIdsByName(driverRecords)
     const statementsByPayee = new Map<string, number>()
     for (const b of plan.batches) {
@@ -368,26 +379,39 @@ async function main(): Promise<void> {
     const statementNumbers = plan.batches.flatMap((b) =>
       b.statements.map((s) => s.settlementNumber),
     )
-    const [existingBatches, existingStatements] = await Promise.all([
-      db.settlementBatch.findMany({
-        where: { organizationId, batchNumber: { in: batchNumbers } },
-        select: { batchNumber: true, importedFrom: true },
-      }),
-      db.settlement.findMany({
-        where: { organizationId, settlementNumber: { in: statementNumbers } },
-        select: {
-          settlementNumber: true,
-          importedFrom: true,
-          grossCents: true,
-          earningsCents: true,
-          deductionsCents: true,
-          otherPayCents: true,
-          reimbursementsCents: true,
-          advancesCents: true,
-          netCents: true,
-        },
-      }),
-    ])
+    // IN CHUNKS, ONE AFTER ANOTHER (scripts/neon-read-retry.ts): ~3,000
+    // numbers in one IN (…), two reads in parallel, was where the preview
+    // died from Islom's PC on a bare ErrorEvent, 2026-12-10.
+    const existingBatches = await readChunked(
+      'existing batches',
+      batchNumbers,
+      READ_CHUNK,
+      (slice) =>
+        db.settlementBatch.findMany({
+          where: { organizationId, batchNumber: { in: slice } },
+          select: { batchNumber: true, importedFrom: true },
+        }),
+    )
+    const existingStatements = await readChunked(
+      'existing statements',
+      statementNumbers,
+      READ_CHUNK,
+      (slice) =>
+        db.settlement.findMany({
+          where: { organizationId, settlementNumber: { in: slice } },
+          select: {
+            settlementNumber: true,
+            importedFrom: true,
+            grossCents: true,
+            earningsCents: true,
+            deductionsCents: true,
+            otherPayCents: true,
+            reimbursementsCents: true,
+            advancesCents: true,
+            netCents: true,
+          },
+        }),
+    )
     const importedBatches = new Set<string>()
     for (const b of existingBatches) {
       if (b.importedFrom) importedBatches.add(b.batchNumber!)
@@ -419,15 +443,17 @@ async function main(): Promise<void> {
     )
 
     // ── LIVE BATCHES THE HISTORY OVERLAPS ─────────────────────────────
-    const live = await db.settlementBatch.findMany({
-      where: { organizationId, importedFrom: null, deletedAt: null },
-      select: {
-        batchNumber: true,
-        companyId: true,
-        periodStart: true,
-        periodEnd: true,
-      },
-    })
+    const live = await readRetrying('live batches', () =>
+      db.settlementBatch.findMany({
+        where: { organizationId, importedFrom: null, deletedAt: null },
+        select: {
+          batchNumber: true,
+          companyId: true,
+          periodStart: true,
+          periodEnd: true,
+        },
+      }),
+    )
     const overlaps: string[] = []
     for (const b of plan.batches) {
       const companyId = companyByName.get(b.authority)
@@ -449,7 +475,7 @@ async function main(): Promise<void> {
     open.push(...overlaps.map((o) => `overlap: ${o}`))
 
     // ── COUNTERS AND CUTOVER ─────────────────────────────────────────
-    const [counters, organization] = await Promise.all([
+    const counters = await readRetrying('series counters', () =>
       db.seriesCounter.findMany({
         where: {
           organizationId,
@@ -457,11 +483,13 @@ async function main(): Promise<void> {
         },
         select: { key: true, value: true },
       }),
+    )
+    const organization = await readRetrying('organization', () =>
       db.organization.findUniqueOrThrow({
         where: { id: organizationId },
         select: { payrollCutoverDate: true },
       }),
-    ])
+    )
     const counter = (key: string) =>
       counters.find((c) => c.key === key)?.value ?? 0
     heading('SERIES AND CUTOVER')
@@ -654,6 +682,7 @@ async function writeBatch(
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error)
+  // In words, always: a bare ErrorEvent printed as an object said nothing.
+  console.error(describeError(error))
   process.exit(1)
 })
