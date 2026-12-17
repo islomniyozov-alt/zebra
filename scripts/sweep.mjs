@@ -189,6 +189,9 @@ export const ID_SOURCES = [
   ['/invoices/[id]', 'Invoice'],
   ['/loads/[id]', 'Load'],
   ['/loads/[id]/edit', 'Load'],
+  // Dushanbe office rework (v11.72). Dev's sample is "Sweep sample (dev)",
+  // entered 2026-12-17 because dev's office book was empty.
+  ['/office/employees/[id]', 'OfficeStaff'],
   ['/payments/[id]', 'Payment'],
   ['/safety/claims/[id]', 'Claim'],
   ['/safety/inspections/[id]', 'RoadsideInspection'],
