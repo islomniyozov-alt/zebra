@@ -1,4 +1,5 @@
 import type { Role } from '@/generated/prisma/client'
+import { Role as RoleEnum } from '@/generated/prisma/enums'
 import type { TxClient } from './tenancy'
 import { hashPassword } from './password'
 import { normalizeEmail } from './auth'
@@ -117,17 +118,16 @@ export type CreateUserOutcome =
  * three lines to prevent now.
  */
 export function grantableRoles(actor: Role): Role[] {
-  // OFFICE (TMS §6.12, brief D9) is granted like any other role, under the
-  // same limits `changeUserRole` applies to every role.
-  const all: Role[] = [
-    'ADMIN',
-    'MANAGER',
-    'DISPATCHER',
-    'ACCOUNTING',
-    'OFFICE',
-    'DRIVER',
-  ]
-  return actor === 'OWNER' ? ['OWNER', ...all] : all
+  // THE ENUM, MINUS NAMED EXCLUSIONS — never a written list (TMS §6.11
+  // v11.70). A written list is how OFFICE could be added to the enum and
+  // left out of New user; deriving it means a new role is offered the day it
+  // exists, and `tests/role-options.test.ts` fails by name if it is not.
+  // DRIVER is drawn last, after every office role.
+  const roles = Object.values(RoleEnum) as Role[]
+  return [
+    ...roles.filter((role) => role !== 'DRIVER'),
+    ...roles.filter((role) => role === 'DRIVER'),
+  ].filter((role) => actor === 'OWNER' || role !== 'OWNER')
 }
 
 export async function createUser(
