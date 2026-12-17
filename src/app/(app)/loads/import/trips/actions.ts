@@ -25,7 +25,8 @@ import {
   TRIPS_IMPORT_TIMEOUT_MS,
   type TripCrew,
 } from '@/lib/trips-writer'
-import { crewSeatFor, type CrewSeat } from '@/lib/trips-crew'
+import { crewSeatFor, groupCrewRefusals, type CrewSeat } from '@/lib/trips-crew'
+import { saveTripCrewAlias } from '@/lib/trips-crew-alias'
 import { INTEGRATION_USER_AGENT } from '@/lib/load-activity'
 import { EMPTY_TRIPS_IMPORT, type TripsImportState } from './state'
 
@@ -145,6 +146,12 @@ export async function tripsImportAction(
 
       return {
         rows,
+        // ONE ROW PER DISTINCT VALUE (TMS §7.15 part 2), from the same seats
+        // the rows were decided with, with the closest match for Use this.
+        crewGroups: groupCrewRefusals(
+          rows.map((row) => row.crew),
+          resolveCrew,
+        ),
         near: nearMissWarnings(
           plan,
           existing
@@ -223,25 +230,30 @@ export async function tripsImportAction(
       0,
     ),
     noAddressCodes: [...new Set(decided.rows.flatMap((row) => row.noAddress))],
-    // ── THE COUNTS THE RULING ASKED FOR, BY NAME WHERE THEY HAVE NAMES ──────
+    // ── THE CREW STILL TO RESOLVE, ONE ROW PER VALUE (TMS §7.15 part 2) ──
     //
-    // "preview first with counts (create / update / delivered / crew seated /
-    // refusals by name)". Create and update are counted from the rows below;
-    // these three are the ruling's other three, and the refusals are LINES
-    // rather than a number because a count of refusals is not something a
-    // dispatcher can act on. See `crewRefusalLine`.
-    crewRefusals: [
-      ...new Set(
-        decided.rows.flatMap((row) =>
-          row.crew.kind === 'refused'
-            ? row.crew.reasons.map(
-                (reason) =>
-                  `${row.trip.tripId}: ${reason.column} “${reason.value}”`,
-              )
-            : [],
-        ),
-      ),
-    ],
+    // "refusals by name" (ruling 2026-09-26) — by name, not by trip. One line
+    // per trip was 198 lines for 26 values on the December export. Each row
+    // names the value, its trip count, why, and what Use this may choose; a
+    // driver chosen who is inactive reads "(inactive)" here, in the label the
+    // browser receives, so the client decides nothing.
+    crewGroups: decided.crewGroups.map((group) => ({
+      column: group.column,
+      value: group.value,
+      trips: group.trips,
+      why:
+        group.why === 'matches_two'
+          ? t('trips.crew.matchesTwo')
+          : group.why === 'file_disagrees'
+            ? t('trips.crew.twoTrucks')
+            : t('trips.crew.matchesNobody'),
+      suggestions: group.suggestions.map((target) => ({
+        id: target.id,
+        label: target.inactive
+          ? `${target.label} ${t('trips.crew.inactive')}`
+          : target.label,
+      })),
+    })),
     unresolvedCodes: [
       ...new Set(decided.rows.flatMap((row) => row.unresolved)),
     ],
@@ -405,4 +417,31 @@ export async function tripsImportAction(
 
   revalidatePath('/loads')
   return { ...EMPTY_TRIPS_IMPORT, created, enriched }
+}
+
+/**
+ * USE THIS AND LEAVE UNSEATED (TMS §7.15 part 2). Saves the choice for the
+ * file value and returns; the form then reads the file again, so the preview
+ * the person sees next already seats from it. The judgement — what may be
+ * chosen, for which column — is `saveTripCrewAlias`'s, in src/lib.
+ */
+export async function saveTripCrewAliasAction(
+  formData: FormData,
+): Promise<{ error: string | null }> {
+  const { t } = await getLocaleContext()
+  if (!(await currentUserCan('create', 'load'))) {
+    return { error: t('ref.error.required') }
+  }
+  const column = formData.get('column') === 'truck' ? 'truck' : 'driver'
+  const value = String(formData.get('value') ?? '')
+  const target = String(formData.get('targetId') ?? '')
+  const result = await withCurrentOrg('create', 'load', (tx, session) =>
+    saveTripCrewAlias(
+      tx,
+      session.organizationId,
+      { column, value, targetId: target === '' ? null : target },
+      session.userId,
+    ),
+  )
+  return { error: result.ok ? null : t('trips.crew.notSaved') }
 }

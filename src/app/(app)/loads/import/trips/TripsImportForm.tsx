@@ -1,14 +1,18 @@
 'use client'
 
-import { useActionState, useRef, useState } from 'react'
+import { useActionState, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/Button'
 import { Select } from '@/components/ui/Select'
 import { Table, type Column } from '@/components/ui/Table'
 import { cx } from '@/lib/cx'
 import { stageSentence } from '@/lib/trips-preview'
-import { tripsImportAction } from './actions'
-import { EMPTY_TRIPS_IMPORT, type TripRowView } from './state'
+import { saveTripCrewAliasAction, tripsImportAction } from './actions'
+import {
+  EMPTY_TRIPS_IMPORT,
+  type CrewGroupView,
+  type TripRowView,
+} from './state'
 
 // ---------------------------------------------------------------------------
 // THE TRIPS IMPORT SCREEN — the load-board import's sibling, deliberately.
@@ -67,6 +71,16 @@ export interface TripsImportLabels {
   countCrewSeated: string
   countClosed: string
   crewRefusalsTitle: string
+  summary: string
+  crewTripCount: string
+  crewClosest: string
+  crewNoClose: string
+  crewUseThis: string
+  crewLeave: string
+  crewDriver: string
+  crewTruck: string
+  unresolvedCount: string
+  show: string
   notAssigned: string
   confirm: string
   perRow: string
@@ -101,6 +115,30 @@ export function TripsImportForm({
 
   const plan = dismissed ? null : state.plan
   const done = state.created !== null
+
+  // USE THIS AND LEAVE UNSEATED (TMS §7.15 part 2). The choice is saved, then
+  // the SAME file is read again with no signature — a preview, never a write —
+  // so what the person sees next already seats from the alias.
+  const [choosing, startChoosing] = useTransition()
+  const [aliasError, setAliasError] = useState<string | null>(null)
+  const choose = (group: CrewGroupView, targetId: string | null) =>
+    startChoosing(async () => {
+      const data = new FormData()
+      data.set('column', group.column)
+      data.set('value', group.value)
+      data.set('targetId', targetId ?? '')
+      const saved = await saveTripCrewAliasAction(data)
+      if (saved.error) {
+        setAliasError(saved.error)
+        return
+      }
+      setAliasError(null)
+      const again = new FormData()
+      again.set('csv', csv)
+      again.set('companyId', companyId)
+      again.set('grouping', state.plan?.grouping ?? 'trip')
+      submit(again)
+    })
 
   return (
     <form
@@ -218,6 +256,15 @@ export function TripsImportForm({
            *
            * IN THE FREIGHT'S OWN ORDER — books, in transit, delivered — not the
            * order the counts happen to sit in on the plan object. */}
+          {/* THE SUMMARY LINE, FIRST (TMS §7.15 part 2): trips, crew seated,
+           * names to resolve — the three numbers the crew list below moves. */}
+          <p className="text-sm font-medium text-ink" data-trips-summary>
+            {labels.summary
+              .replace('{trips}', String(plan.tripCount))
+              .replace('{seated}', String(plan.crewSeatedCount))
+              .replace('{names}', String(plan.crewGroups.length))}
+          </p>
+
           <p className="text-sm text-ink-2">
             {stageSentence(plan.tripCount, plan.stageCounts, labels)}
           </p>
@@ -311,31 +358,99 @@ export function TripsImportForm({
            *
            * NOT AN ERROR AND NOT A REFUSAL OF THE IMPORT. The freight still
            * books; the seat stays empty and is named here. */}
-          {plan.crewRefusals.length > 0 ? (
-            <div className="flex flex-col gap-z1 rounded-card border border-line bg-surface-2 p-z3">
+          {plan.crewGroups.length > 0 ? (
+            <div className="flex flex-col gap-z2 rounded-card border border-border bg-surface-2 p-z3">
               <p className="text-sm font-medium text-ink">
                 {labels.crewRefusalsTitle}
               </p>
-              <ul className="flex flex-col gap-z1">
-                {plan.crewRefusals.map((line) => (
-                  <li key={line} className="text-sm text-ink-2">
-                    {line}
+              {/* ONE ROW PER DISTINCT VALUE (TMS §7.15 part 2), most trips
+               * first. Was one line per trip — 198 for 26 values. */}
+              <ul className="flex flex-col divide-y divide-border">
+                {plan.crewGroups.map((group) => (
+                  <li
+                    key={`${group.column}|${group.value}`}
+                    data-crew-group
+                    className="flex flex-wrap items-center gap-x-z3 gap-y-z1 py-z2"
+                  >
+                    <span className="w-16 text-xs text-ink-3">
+                      {group.column === 'driver'
+                        ? labels.crewDriver
+                        : labels.crewTruck}
+                    </span>
+                    <span className="font-mono text-sm text-ink">
+                      {group.value}
+                    </span>
+                    <span className="text-xs text-ink-3 tabular-nums">
+                      {labels.crewTripCount.replace('{n}', String(group.trips))}
+                    </span>
+                    <span className="text-xs text-ink-2">{group.why}</span>
+                    <span className="ms-auto flex flex-wrap items-center gap-z2">
+                      {group.suggestions.length === 0 ? (
+                        <span className="text-xs text-ink-3">
+                          {labels.crewNoClose}
+                        </span>
+                      ) : (
+                        group.suggestions.map((target) => (
+                          <span
+                            key={target.id}
+                            className="flex items-center gap-z1"
+                          >
+                            <span className="text-xs text-ink-3">
+                              {labels.crewClosest}:
+                            </span>
+                            <span className="text-sm text-ink">
+                              {target.label}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={choosing || pending}
+                              onClick={() => choose(group, target.id)}
+                            >
+                              {labels.crewUseThis}
+                            </Button>
+                          </span>
+                        ))
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={choosing || pending}
+                        onClick={() => choose(group, null)}
+                      >
+                        {labels.crewLeave}
+                      </Button>
+                    </span>
                   </li>
                 ))}
               </ul>
+              {aliasError ? (
+                <p role="alert" className="text-sm text-danger">
+                  {aliasError}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
           {/* UNRESOLVED CODES ARE NOT AN ERROR. The stop is still written,
            * with the code as its name — a dock nobody has recorded yet is a
            * fact about the location book, not a reason to refuse the trip. */}
+          {/* A COUNT WITH AN EXPANDER (TMS §7.15 part 2): the codes are a list
+           * for whoever fixes the location book, not for the person deciding
+           * whether to confirm. */}
           {plan.unresolvedCodes.length > 0 ? (
-            <p className="text-sm text-ink-2">
-              {labels.unresolvedTitle.replace(
-                '{codes}',
-                plan.unresolvedCodes.join(', '),
-              )}
-            </p>
+            <details className="text-sm text-ink-2" data-unresolved-codes>
+              <summary className="cursor-pointer">
+                {labels.unresolvedCount.replace(
+                  '{n}',
+                  String(plan.unresolvedCodes.length),
+                )}{' '}
+                <span className="text-accent">{labels.show}</span>
+              </summary>
+              <p className="mt-z1 font-mono text-xs text-ink-3">
+                {plan.unresolvedCodes.join(', ')}
+              </p>
+            </details>
           ) : null}
 
           {/* AND THE OTHER CONDITION, ON ITS OWN LINE. A facility the book has

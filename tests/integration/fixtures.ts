@@ -962,6 +962,22 @@ export async function seedOrganization(
     }),
   )
 
+  // THE RELAY TRIPS CREW ALIAS (migration 80, TMS §7.15 part 2): one choice,
+  // so the table is proved to hide something rather than proved to hide nothing.
+  record(
+    'tripCrewAlias',
+    await db.tripCrewAlias.create({
+      data: {
+        organizationId,
+        column: 'DRIVER',
+        value: `Relay Name ${tag}`,
+        valueKey: `relay name ${tag}`.toLowerCase(),
+        driverId: driver.id,
+        chosenByUserId: user.id,
+      },
+    }),
+  )
+
   return { organizationId, companyId, userId: user.id, ids }
 }
 

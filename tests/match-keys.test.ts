@@ -127,6 +127,9 @@ describe('the truck seat: unit, then plate', () => {
         why: 'matches_two',
         key: 'plate',
         candidates: ['2146', '2150'],
+        // The ids behind the units, which the preview's "Use this" offers
+        // (TMS §7.15 v11.71).
+        candidateIds: ['trk_1', 'trk_2'],
       },
     ])
     expect(

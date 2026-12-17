@@ -36,6 +36,7 @@
 // ---------------------------------------------------------------------------
 
 import { matchByKeys, plateKey, type MatchKey } from './ordered-match'
+import { nameKey } from './name-key'
 
 /**
  * WHETHER A TRIP AT THIS STAGE GETS ITS CREW FROM THE FILE.
@@ -83,8 +84,11 @@ export type CrewSeat =
       kind: 'seated'
       driverId: string | null
       truckId: string | null
-      /** Which key seated the truck; null when no truck was seated. */
-      truckKey: TruckKey | null
+      /**
+       * Which key seated the truck; `alias` when a person chose it on an
+       * earlier preview (migration 80); null when no truck was seated.
+       */
+      truckKey: TruckKey | 'alias' | null
     }
   | { kind: 'refused'; reasons: CrewRefusal[] }
 
@@ -101,9 +105,38 @@ export interface CrewRefusal {
    * two trucks share it rather than only that two do.
    */
   candidates?: string[]
+  /**
+   * The ids behind `candidates` (or the two drivers on one name), so the
+   * preview can offer each with Use this (TMS §7.15 part 2).
+   */
+  candidateIds?: string[]
+}
+
+/** A driver or truck as the preview names it — "Name (inactive)", "1047 · P1270460". */
+export interface CrewTarget {
+  id: string
+  label: string
+  /** A driver whose roster status is INACTIVE. Always false for a truck. */
+  inactive: boolean
+}
+
+/**
+ * WHAT A PERSON CHOSE FOR A FILE VALUE (migration 80, TMS §7.15 part 2).
+ * `id` null is Leave unseated: the value seats nobody and is not asked again.
+ */
+export interface CrewAlias {
+  id: string | null
 }
 
 export interface CrewResolvers {
+  /**
+   * The alias a person saved for this value, if any — read BEFORE any name or
+   * plate, so a choice made on one file decides the next.
+   */
+  aliasFor?: (
+    column: 'driver' | 'truck',
+    value: string,
+  ) => CrewAlias | undefined
   /** Every driver id this name resolves to. Empty, one, or several. */
   driverIdsFor: (name: string) => readonly string[]
   /** Every truck id this unit number resolves to. */
@@ -115,6 +148,27 @@ export interface CrewResolvers {
   truckIdsByPlate?: (plate: string) => readonly string[]
   /** A truck's unit number, to name the candidates of an ambiguous plate. */
   truckUnitOf?: (truckId: string) => string
+  /** How the preview names a driver or truck id. */
+  targetOf?: (column: 'driver' | 'truck', id: string) => CrewTarget
+  /** The roster's closest match for an unmatched value, if any is close. */
+  closestFor?: (column: 'driver' | 'truck', value: string) => CrewTarget | null
+}
+
+/**
+ * ONE TRACTOR CELL MAY NAME SEVERAL VALUES. "P1270469 / 426544" is two plates
+ * (TMS §7.15 part 2); any of them may match.
+ */
+export function tractorValues(values: readonly string[]): string[] {
+  const out: string[] = []
+  for (const value of values) {
+    for (const part of value.split('/')) {
+      const v = part.trim()
+      if (v !== '' && !out.some((seen) => plateKey(seen) === plateKey(v))) {
+        out.push(v)
+      }
+    }
+  }
+  return out
 }
 
 /**
@@ -140,6 +194,7 @@ export function crewSeatFor(
     'driver',
     resolve.driverIdsFor,
     reasons,
+    resolve.aliasFor,
   )
   const truck = pickTruck(trip.tractorIds, resolve, reasons)
 
@@ -161,39 +216,57 @@ function pickTruck(
   values: readonly string[],
   resolve: CrewResolvers,
   reasons: CrewRefusal[],
-): { id: string; key: TruckKey } | null {
-  const named = values.map((value) => value.trim()).filter((v) => v !== '')
+): { id: string; key: TruckKey | 'alias' } | null {
+  // A LIST, NOT A DISAGREEMENT (TMS §7.15 part 2). A slashed cell or legs that
+  // name different values are each tried; the trip seats when every value that
+  // matches lands on the SAME truck. A value that matches nobody does not veto
+  // one that does — "match either" — but is still named if nothing matched.
+  const named = tractorValues(values)
   if (named.length === 0) return null
-  if (named.length > 1) {
-    reasons.push({
-      column: 'truck',
-      value: named.join(' / '),
-      why: 'file_disagrees',
-    })
-    return null
-  }
-  const only = named[0]!
   const keys: MatchKey<TruckKey>[] = [
     { key: 'unit', idsFor: resolve.truckIdsFor },
     { key: 'plate', idsFor: resolve.truckIdsByPlate ?? (() => []) },
   ]
-  const match = matchByKeys(only, keys)
-  if (match.kind === 'one') return { id: match.id, key: match.key }
-  if (match.kind === 'none') {
-    reasons.push({ column: 'truck', value: only, why: 'matches_nobody' })
+  const hits: { id: string; key: TruckKey | 'alias' }[] = []
+  const nobody: string[] = []
+  for (const value of named) {
+    const alias = resolve.aliasFor?.('truck', value)
+    if (alias !== undefined) {
+      if (alias.id !== null) hits.push({ id: alias.id, key: 'alias' })
+      continue
+    }
+    const match = matchByKeys(value, keys)
+    if (match.kind === 'one') {
+      hits.push({ id: match.id, key: match.key })
+    } else if (match.kind === 'none') {
+      nobody.push(value)
+    } else {
+      reasons.push({
+        column: 'truck',
+        value,
+        why: 'matches_two',
+        key: match.key,
+        candidates: match.ids.map((id) => resolve.truckUnitOf?.(id) ?? id),
+        candidateIds: [...match.ids],
+      })
+      return null
+    }
+  }
+  const distinct = [...new Set(hits.map((hit) => hit.id))]
+  if (distinct.length === 1) return hits[0]!
+  if (distinct.length > 1) {
+    reasons.push({
+      column: 'truck',
+      value: named.join(' / '),
+      why: 'file_disagrees',
+      candidates: distinct.map((id) => resolve.truckUnitOf?.(id) ?? id),
+      candidateIds: distinct,
+    })
     return null
   }
-  reasons.push({
-    column: 'truck',
-    value: only,
-    why: 'matches_two',
-    key: match.key,
-    ...(match.key === 'plate'
-      ? {
-          candidates: match.ids.map((id) => resolve.truckUnitOf?.(id) ?? id),
-        }
-      : {}),
-  })
+  for (const value of nobody) {
+    reasons.push({ column: 'truck', value, why: 'matches_nobody' })
+  }
   return null
 }
 
@@ -202,6 +275,7 @@ function pick(
   column: 'driver' | 'truck',
   idsFor: (value: string) => readonly string[],
   reasons: CrewRefusal[],
+  aliasFor?: CrewResolvers['aliasFor'],
 ): string | null {
   const named = values.map((value) => value.trim()).filter((v) => v !== '')
   if (named.length === 0) return null
@@ -215,16 +289,100 @@ function pick(
   }
 
   const only = named[0]!
+  // A PERSON'S CHOICE FIRST (migration 80). Leave unseated seats nobody and
+  // is not a refusal: somebody already answered it.
+  const alias = aliasFor?.(column, only)
+  if (alias !== undefined) return alias.id
   const hits = idsFor(only)
   if (hits.length === 0) {
     reasons.push({ column, value: only, why: 'matches_nobody' })
     return null
   }
   if (hits.length > 1) {
-    reasons.push({ column, value: only, why: 'matches_two' })
+    reasons.push({
+      column,
+      value: only,
+      why: 'matches_two',
+      candidateIds: [...hits],
+    })
     return null
   }
   return hits[0]!
+}
+
+/** One row of the preview's crew list: a distinct value still unmatched. */
+export interface CrewGroup {
+  column: 'driver' | 'truck'
+  /** The value as the file first wrote it. */
+  value: string
+  why: CrewRefusal['why']
+  /** How many of the file's trips name it. */
+  trips: number
+  /** What Use this may choose: the closest match, or the two it matches. */
+  suggestions: CrewTarget[]
+}
+
+/**
+ * THE CREW LIST, ONE ROW PER DISTINCT VALUE (TMS §7.15 part 2). Was one line
+ * per trip — 198 lines for 26 values on the December export. Grouped by the
+ * same key the matcher compares on (name key for a driver, plate key for a
+ * truck), most trips first.
+ */
+export function groupCrewRefusals(
+  seats: readonly CrewSeat[],
+  resolve: CrewResolvers,
+): CrewGroup[] {
+  const groups = new Map<string, CrewGroup & { refusal: CrewRefusal }>()
+  for (const seat of seats) {
+    if (seat.kind !== 'refused') continue
+    const seen = new Set<string>()
+    for (const refusal of seat.reasons) {
+      const key = `${refusal.column}|${refusal.column === 'truck' ? plateKey(refusal.value) : nameKey(refusal.value)}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const group = groups.get(key)
+      if (group) group.trips += 1
+      else
+        groups.set(key, {
+          column: refusal.column,
+          value: refusal.value,
+          why: refusal.why,
+          trips: 1,
+          suggestions: [],
+          refusal,
+        })
+    }
+  }
+  return [...groups.values()]
+    .map(({ refusal, ...group }) => ({
+      ...group,
+      suggestions: suggestionsFor(refusal, resolve),
+    }))
+    .sort(
+      (a, b) =>
+        b.trips - a.trips ||
+        a.column.localeCompare(b.column) ||
+        a.value.localeCompare(b.value),
+    )
+}
+
+function suggestionsFor(
+  refusal: CrewRefusal,
+  resolve: CrewResolvers,
+): CrewTarget[] {
+  if (refusal.candidateIds && refusal.candidateIds.length > 0) {
+    return refusal.candidateIds.map(
+      (id) =>
+        resolve.targetOf?.(refusal.column, id) ?? {
+          id,
+          label: id,
+          inactive: false,
+        },
+    )
+  }
+  if (refusal.why !== 'matches_nobody') return []
+  const closest = resolve.closestFor?.(refusal.column, refusal.value) ?? null
+  return closest ? [closest] : []
 }
 
 /**
@@ -239,13 +397,22 @@ export function plateIndex(
   history: readonly { id: string; from: string | null; to: string | null }[],
 ): Map<string, string[]> {
   const index = new Map<string, string[]>()
-  const add = (plate: string | null, id: string) => {
-    if (plate === null) return
-    const key = plateKey(plate)
+  const put = (key: string, id: string) => {
     if (key === '') return
     const ids = index.get(key) ?? []
     if (!ids.includes(id)) ids.push(id)
     index.set(key, ids)
+  }
+  const add = (plate: string | null, id: string) => {
+    if (plate === null) return
+    put(plateKey(plate), id)
+    // A SLASHED REGISTRATION IS SEVERAL VALUES, the roster's side of
+    // `tractorValues` (TMS §7.15 part 2): the fleet stores "44254PF/IRP" and
+    // Relay prints "44254PF". Each part is indexed; a part two trucks share
+    // ("IRP") lists both, and the matcher refuses it rather than choosing.
+    if (plate.includes('/')) {
+      for (const part of plate.split('/')) put(plateKey(part), id)
+    }
   }
   for (const truck of trucks) add(truck.plate, truck.id)
   for (const change of history) {

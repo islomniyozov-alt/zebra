@@ -28,13 +28,12 @@ export interface TripsPlanView {
   /** Trips whose driver or truck this import would put in an empty seat. */
   crewSeatedCount: number
   /**
-   * Refused crew, one line per column, naming the trip and what the file said.
-   *
-   * LINES RATHER THAN A COUNT, by the ruling's own words: "refusals by name".
-   * Three reasons need three different fixes and a number distinguishes none of
-   * them.
+   * The crew still to resolve, ONE ROW PER DISTINCT VALUE (TMS §7.15 part 2):
+   * driver name or truck plate as the file wrote it, how many trips name it,
+   * why it is unseated, and what Use this may choose. Its length is the
+   * summary's "names to resolve".
    */
-  crewRefusals: string[]
+  crewGroups: CrewGroupView[]
   skippedLegTotal: number
   /** Distinct facility codes the book could not resolve. */
   unresolvedCodes: string[]
@@ -61,6 +60,16 @@ export interface TripsPlanView {
   grouping: 'trip' | 'row'
   /** Where the file's trips are in their life, from the legs themselves. */
   stageCounts: { upcoming: number; running: number; finished: number }
+}
+
+export interface CrewGroupView {
+  column: 'driver' | 'truck'
+  value: string
+  trips: number
+  /** Why, in words. */
+  why: string
+  /** Closest match, or the two it matches; label already says "(inactive)". */
+  suggestions: { id: string; label: string }[]
 }
 
 export interface TripsImportState {

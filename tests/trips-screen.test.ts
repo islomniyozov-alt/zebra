@@ -222,3 +222,54 @@ describe('the permission', () => {
     expect(code).not.toMatch(/\bgetPrisma\b|\bnew PrismaClient\b/)
   })
 })
+
+describe('the crew on the preview (TMS §7.15 part 2, v11.71)', () => {
+  // 198 lines for 26 values on the December export. What replaced the dump.
+  it('opens with the summary line: trips, crew seated, names to resolve', () => {
+    const form = codeOf(FORM)
+    expect(form).toContain('data-trips-summary')
+    const line = translator('en')('trips.summary')
+    for (const locale of ['en', 'ru'] as const) {
+      const text = translator(locale)('trips.summary')
+      for (const slot of ['{trips}', '{seated}', '{names}']) {
+        expect(text).toContain(slot)
+      }
+    }
+    expect(line).toContain('names to resolve')
+  })
+
+  it('draws one row per distinct value, with Use this and Leave unseated', () => {
+    const form = codeOf(FORM)
+    expect(form).toContain('data-crew-group')
+    expect(form).toContain('plan.crewGroups.map(')
+    expect(form).toContain('labels.crewUseThis')
+    expect(form).toContain('labels.crewLeave')
+    // The per-trip dump is gone, not hidden.
+    expect(form).not.toMatch(/plan\.crewRefusals|state\.crewRefusals/)
+  })
+
+  it('collapses facility codes with no location behind Show', () => {
+    const form = codeOf(FORM)
+    expect(form).toMatch(/<details[^>]*data-unresolved-codes/)
+  })
+
+  // A CHOICE RE-READS THE FILE AS A PREVIEW. The second submit carries no
+  // signature, and the action writes only on a signature that matches — so
+  // Use this can never book a load by itself.
+  it('re-previews after a choice, never confirms', () => {
+    const form = codeOf(FORM)
+    const choose = form.slice(form.indexOf('const choose'))
+    const body = choose.slice(0, choose.indexOf('return ('))
+    expect(body).toContain('saveTripCrewAliasAction')
+    expect(body).toContain('submit(again)')
+    expect(body).not.toContain('signature')
+  })
+
+  it('saves the alias behind load:create and the org helper', () => {
+    const code = codeOf(ACTIONS)
+    const action = code.slice(code.indexOf('saveTripCrewAliasAction'))
+    expect(action).toContain("currentUserCan('create', 'load')")
+    expect(action).toContain("withCurrentOrg('create', 'load'")
+    expect(action).toContain('saveTripCrewAlias(')
+  })
+})

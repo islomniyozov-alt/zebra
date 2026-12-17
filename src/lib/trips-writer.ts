@@ -9,7 +9,14 @@ import { importEventAt } from './datatruck/loads'
 import { transitionOperational } from './load-status'
 import { nameKey } from './name-key'
 import { PERSON_DRIVER } from './driver-kind'
-import { plateIndex, stageSeatsCrew, type CrewResolvers } from './trips-crew'
+import {
+  plateIndex,
+  stageSeatsCrew,
+  tractorValues,
+  type CrewResolvers,
+  type CrewTarget,
+} from './trips-crew'
+import { closestDrivers, nameSimilarity } from './datatruck/payroll'
 import { plateKey } from './ordered-match'
 import { zoneForRelayStop } from './relay-import'
 import { zoneWallClock } from './stop-time'
@@ -143,8 +150,12 @@ export async function resolveTripCrew(
   const driverNames = [
     ...new Set(trips.flatMap((trip) => trip.driverNames.map(nameKey))),
   ].filter((name) => name !== '')
+  // A SLASHED CELL IS SEVERAL VALUES (TMS §7.15 part 2): "P1270469 / 426544"
+  // is looked up as both, by unit and then by plate.
   const units = [
-    ...new Set(trips.flatMap((trip) => trip.tractorIds.map(nameKey))),
+    ...new Set(
+      trips.flatMap((trip) => tractorValues(trip.tractorIds).map(nameKey)),
+    ),
   ].filter((unit) => unit !== '')
 
   const drivers =
@@ -152,8 +163,28 @@ export async function resolveTripCrew(
       ? []
       : await tx.driver.findMany({
           where: { deletedAt: null, ...PERSON_DRIVER },
-          select: { id: true, firstName: true, lastName: true },
+          select: { id: true, firstName: true, lastName: true, status: true },
         })
+
+  // WHAT A PERSON CHOSE ON AN EARLIER PREVIEW (migration 80). One read, and
+  // none when the file names nobody. Read before any name or plate decides.
+  const aliases =
+    driverNames.length === 0 && units.length === 0
+      ? []
+      : await tx.tripCrewAlias.findMany({
+          select: {
+            column: true,
+            valueKey: true,
+            driverId: true,
+            truckId: true,
+          },
+        })
+  const aliasByKey = new Map(
+    aliases.map((alias) => [
+      `${alias.column}|${alias.valueKey}`,
+      { id: alias.column === 'DRIVER' ? alias.driverId : alias.truckId },
+    ]),
+  )
 
   const trucks =
     units.length === 0
@@ -168,11 +199,20 @@ export async function resolveTripCrew(
     // THE FILE PRINTS ONE STRING, so the roster's two columns are joined to
     // compare with it. `nameKey` on both sides, which is the whole reason that
     // function is a module.
-    const key = nameKey(`${driver.firstName} ${driver.lastName}`)
-    if (!driverNames.includes(key)) continue
-    const hits = driverIds.get(key) ?? []
-    hits.push(driver.id)
-    driverIds.set(key, hits)
+    //
+    // IN EITHER ORDER (TMS §7.15 part 2): Relay prints "Sultonzoda Yusuf" as
+    // often as "Yusuf Sultonzoda". The same words and no others — a shuffle
+    // of three words or a near spelling is not a match; it is a suggestion.
+    const keys = new Set([
+      nameKey(`${driver.firstName} ${driver.lastName}`),
+      nameKey(`${driver.lastName} ${driver.firstName}`),
+    ])
+    for (const key of keys) {
+      if (!driverNames.includes(key)) continue
+      const hits = driverIds.get(key) ?? []
+      if (!hits.includes(driver.id)) hits.push(driver.id)
+      driverIds.set(key, hits)
+    }
   }
 
   const truckIds = new Map<string, string[]>()
@@ -213,13 +253,92 @@ export async function resolveTripCrew(
           history.filter((change) => trucks.some((t) => t.id === change.id)),
         )
   const unitOf = new Map(trucks.map((truck) => [truck.id, truck.unitNumber]))
+  const driverById = new Map(drivers.map((driver) => [driver.id, driver]))
+  const truckById = new Map(trucks.map((truck) => [truck.id, truck]))
+
+  const targetOf = (column: 'driver' | 'truck', id: string): CrewTarget => {
+    if (column === 'driver') {
+      const driver = driverById.get(id)
+      return {
+        id,
+        label: driver ? `${driver.firstName} ${driver.lastName}` : id,
+        inactive: driver?.status === 'INACTIVE',
+      }
+    }
+    const truck = truckById.get(id)
+    return {
+      id,
+      label: truck
+        ? truck.plate
+          ? `${truck.unitNumber} · ${truck.plate}`
+          : truck.unitNumber
+        : id,
+      inactive: false,
+    }
+  }
 
   return {
+    aliasFor: (column, value) => {
+      const alias = aliasByKey.get(
+        `${column === 'driver' ? 'DRIVER' : 'TRUCK'}|${crewAliasKey(column, value)}`,
+      )
+      // A CHOICE WHOSE TARGET LEFT THE ROSTER IS NOT A SEAT. The foreign key
+      // cascades only on a hard delete; a removed (soft-deleted) driver or
+      // truck is absent from the reads above, and the value is asked again
+      // rather than seated to somebody who is gone.
+      if (alias === undefined || alias.id === null) return alias
+      const onRoster =
+        column === 'driver' ? driverById.has(alias.id) : truckById.has(alias.id)
+      return onRoster ? alias : undefined
+    },
     driverIdsFor: (name) => driverIds.get(nameKey(name)) ?? [],
     truckIdsFor: (unit) => truckIds.get(nameKey(unit)) ?? [],
     truckIdsByPlate: (plate) => plates.get(plateKey(plate)) ?? [],
     truckUnitOf: (id) => unitOf.get(id) ?? id,
+    targetOf,
+    closestFor: (column, value) => {
+      // A SUGGESTION, NEVER A SEAT. Shown beside Use this; nothing is written
+      // until a person presses it.
+      if (column === 'driver') {
+        const best = closestDrivers(
+          value,
+          drivers.map((d) => ({ ...d, externalId: null })),
+          1,
+        )[0]
+        return best && best.score >= CLOSEST_FLOOR
+          ? targetOf('driver', best.driver.id)
+          : null
+      }
+      const target = plateKey(value)
+      let best: { id: string; score: number } | null = null
+      for (const truck of trucks) {
+        const candidates = [truck.unitNumber, truck.plate ?? '']
+        for (const candidate of candidates) {
+          const key = plateKey(candidate)
+          if (key === '') continue
+          const score = nameSimilarity(target, key)
+          if (!best || score > best.score) best = { id: truck.id, score }
+        }
+      }
+      return best && best.score >= CLOSEST_FLOOR
+        ? targetOf('truck', best.id)
+        : null
+    },
   }
+}
+
+/** Below this a "closest" match is noise, and the row says No close match. */
+const CLOSEST_FLOOR = 0.6
+
+/**
+ * The key an alias is saved and looked up on — the same key the matcher
+ * compares on: `nameKey` for a driver, `plateKey` for a truck.
+ */
+export function crewAliasKey(
+  column: 'driver' | 'truck',
+  value: string,
+): string {
+  return column === 'driver' ? nameKey(value) : plateKey(value)
 }
 
 /** The facility codes a trip names, in the order it visits them. */

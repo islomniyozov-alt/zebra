@@ -111,7 +111,16 @@ describe('the three refusals', () => {
     expect(seat.kind).toBe('refused')
     if (seat.kind !== 'refused') return
     expect(seat.reasons).toEqual([
-      { column: 'truck', value: '1024', why: 'matches_two', key: 'unit' },
+      {
+        column: 'truck',
+        value: '1024',
+        why: 'matches_two',
+        key: 'unit',
+        // No unit labeller in this resolver, so the candidates are the ids;
+        // candidateIds feed the preview's "Use this" (TMS §7.15 v11.71).
+        candidates: ['trk_a', 'trk_b'],
+        candidateIds: ['trk_a', 'trk_b'],
+      },
     ])
   })
 

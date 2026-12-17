@@ -171,6 +171,7 @@ model Organization {
   claimParties              ClaimParty[]
   claimNotes                ClaimNote[]
   customerAliases           CustomerAlias[]
+  tripCrewAliases           TripCrewAlias[]
   corrections               ExtractionCorrection[]
   extractionUsage           ExtractionUsage[]
   counters                  Counter[]
@@ -408,6 +409,7 @@ model User {
   documentsUploaded         Document[]
   claimNotes                ClaimNote[]
   aliasesLearned            CustomerAlias[]
+  tripCrewAliasesChosen     TripCrewAlias[]
   correctionsMade           ExtractionCorrection[]
   accessorialsOk            LoadAccessorial[]
   paymentsRecorded          Payment[]
@@ -689,11 +691,13 @@ enum IntegrationStatus {
 // ============================================================================
 
 model Truck {
-  id             String       @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  companyId      String
-  company        Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// Relay trips: file values a person chose this truck for (migration 80).
+  tripCrewAliases TripCrewAlias[]
+  id              String          @id @default(cuid())
+  organizationId  String
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  companyId       String
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   unitNumber String
   vin        String?
@@ -857,11 +861,13 @@ model Trailer {
 }
 
 model Driver {
-  id             String       @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  companyId      String
-  company        Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// Relay trips: file values a person chose this driver for (migration 80).
+  tripCrewAliases TripCrewAlias[]
+  id              String          @id @default(cuid())
+  organizationId  String
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  companyId       String
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   // Optional login for the driver portal. Not every driver gets one.
   userId String?
@@ -2297,6 +2303,42 @@ enum ClaimStatus {
 /// "ITS Logistics LLC" and "ITS National LLC" are DIFFERENT companies, which is
 /// why the normalisation this table keys on folds case and spacing and nothing
 /// else. Stripping legal suffixes would merge two of the owner's real brokers.
+/// WHO A RELAY TRIPS FILE MEANS BY A NAME OR PLATE THE ROSTER DOES NOT MATCH
+/// (migration 80, TMS §7.15 part 2 v11.71). Saved only by a person choosing
+/// Use this or Leave unseated on the trips preview. A row with no target is
+/// "leave unseated": the value seats nobody and is no longer asked about.
+model TripCrewAlias {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  column   TripCrewColumn
+  /// Exactly as the file wrote it, for a human reading the row.
+  value    String
+  /// nameKey for a driver, plateKey for a truck. What the lookup matches on.
+  valueKey String
+
+  /// The driver chosen, on a DRIVER row; null means leave unseated.
+  driverId String?
+  driver   Driver? @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  /// The truck chosen, on a TRUCK row; null means leave unseated.
+  truckId  String?
+  truck    Truck?  @relation(fields: [truckId], references: [id], onDelete: Cascade)
+
+  chosenByUserId String?
+  chosenBy       User?   @relation(fields: [chosenByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, column, valueKey])
+}
+
+enum TripCrewColumn {
+  DRIVER
+  TRUCK
+}
+
 model CustomerAlias {
   id             String       @id @default(cuid())
   organizationId String
