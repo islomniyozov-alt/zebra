@@ -1855,14 +1855,21 @@ describe('the crew a completed file names', () => {
     )
     expect(seat.kind).toBe('refused')
     if (seat.kind === 'refused') {
-      expect(seat.reasons).toEqual([
-        {
-          column: 'truck',
-          value: unit.toLowerCase(),
-          why: 'matches_two',
-          key: 'unit',
-        },
-      ])
+      expect(seat.reasons).toHaveLength(1)
+      const [reason] = seat.reasons
+      expect(reason).toMatchObject({
+        column: 'truck',
+        value: unit.toLowerCase(),
+        why: 'matches_two',
+        key: 'unit',
+        // Both units named, and both ids, which the preview's Use this
+        // offers (TMS §7.15 part 2, v11.71). The roster read has no order,
+        // so the ids are compared as a set.
+        candidates: [unit, unit],
+      })
+      expect([...(reason!.candidateIds ?? [])].sort()).toEqual(
+        [a.id, b.id].sort(),
+      )
     }
 
     await owner.truck.delete({ where: { id: a.id } })
