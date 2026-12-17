@@ -207,6 +207,9 @@ model Organization {
   standingChargeExemptions  StandingChargeExemption[]
   tollTransactions          TollTransaction[]
   settlementBatchExclusions SettlementBatchExclusion[]
+  officeExpenses            OfficeExpense[]
+  officeStaff               OfficeStaff[]
+  officeStaffPayments       OfficeStaffPayment[]
 }
 
 enum PlanTier {
@@ -423,6 +426,10 @@ model User {
   preferences               UserPreference[]
   randomDraws               RandomDraw[]
   settlementBatchExclusions SettlementBatchExclusion[]
+  officeExpensesEntered     OfficeExpense[]            @relation("OfficeExpenseEnteredBy")
+  officeExpensesDeleted     OfficeExpense[]            @relation("OfficeExpenseDeletedBy")
+  officePaymentsEntered     OfficeStaffPayment[]       @relation("OfficePaymentEnteredBy")
+  officePaymentsDeleted     OfficeStaffPayment[]       @relation("OfficePaymentDeletedBy")
 
   @@index([isActive])
 }
@@ -475,6 +482,9 @@ enum Role {
   DISPATCHER
   ACCOUNTING
   DRIVER
+  /// The Dushanbe office's own role (TMS §6.12, migration 79): the five
+  /// `office:*` permissions and nothing else in the application.
+  OFFICE
 }
 
 // One row per user per named preference, per organization.
@@ -4702,4 +4712,115 @@ model RandomSelection {
   @@index([drawId])
   @@index([driverId])
   @@index([organizationId])
+}
+
+// ── THE DUSHANBE OFFICE (TMS §6.12, migration 79; DUSHANBE-OFFICE-BRIEF.md) ──
+//
+// The Tajikistan side's cash book, kept APART from Accounting: nothing here is
+// read by a settlement, an invoice, a payment, driver pay or an Accounting
+// report, and these tables are read only by `src/lib/office*.ts`
+// (tests/office-isolation.test.ts holds both directions).
+//
+// MONEY IS INTEGERS IN EACH CURRENCY'S OWN MINOR UNIT: TJS in dirams (1 somoni
+// = 100 dirams), USD in cents, the rate in ten-thousandths of a somoni per
+// dollar (10.94 -> 109400). The USD figure is computed ONCE at saving by
+// `officeUsdCents` and stored; no reader re-derives it from the rate (brief D2).
+
+enum OfficeExpenseCategory {
+  RENT
+  UTILITIES
+  INTERNET_PHONE
+  OFFICE_SUPPLIES
+  COFFEE_KITCHEN
+  EQUIPMENT
+  TRANSPORT
+  OTHER
+}
+
+enum OfficeTeam {
+  DISPATCH
+  ACCOUNTING
+  SAFETY
+  FLEET
+  UPDATER
+  OTHER
+}
+
+model OfficeExpense {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  date            DateTime              @db.Date
+  category        OfficeExpenseCategory
+  description     String
+  /// Free text, optional: a landlord, a shop, a person.
+  paidTo          String?
+  amountTjsDirams Int
+  /// Somoni per dollar, in ten-thousandths. Above zero (a CHECK in migration 79).
+  rateTjsPerUsd4  Int
+  /// Stored at saving, never recomputed (brief D2).
+  amountUsdCents  Int
+
+  enteredByUserId String?
+  enteredBy       User?   @relation("OfficeExpenseEnteredBy", fields: [enteredByUserId], references: [id], onDelete: SetNull)
+
+  /// SOFT DELETE (brief D5). Every reader excludes these through `liveOfficeRow`.
+  deletedAt       DateTime?
+  deletedByUserId String?
+  deletedBy       User?     @relation("OfficeExpenseDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, date])
+}
+
+/// A person paid by the Dushanbe office. NOT a Zebra user and NOT a driver:
+/// no link to either, by design (brief D6). Never deleted, only made inactive.
+model OfficeStaff {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name   String
+  team   OfficeTeam
+  active Boolean    @default(true)
+
+  payments OfficeStaffPayment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, active])
+}
+
+model OfficeStaffPayment {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// NO ACTION: a person's payments are history (brief D6), and the check
+  /// waits for the end of the statement so the organization's cascade passes.
+  staffId String
+  staff   OfficeStaff @relation(fields: [staffId], references: [id], onDelete: NoAction)
+
+  date            DateTime @db.Date
+  amountTjsDirams Int
+  rateTjsPerUsd4  Int
+  amountUsdCents  Int
+  note            String?
+
+  enteredByUserId String?
+  enteredBy       User?   @relation("OfficePaymentEnteredBy", fields: [enteredByUserId], references: [id], onDelete: SetNull)
+
+  deletedAt       DateTime?
+  deletedByUserId String?
+  deletedBy       User?     @relation("OfficePaymentDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, date])
+  @@index([staffId])
 }

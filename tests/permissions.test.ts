@@ -309,7 +309,7 @@ describe('permissionsOf', () => {
 })
 
 describe('navigationFor', () => {
-  it('shows an owner all eleven groups', () => {
+  it('shows an owner all twelve groups', () => {
     // DATATRUCK'S GROUPS SINCE 2026-11-16 (§6.2): Dashboard under no heading,
     // then ten. Six before that (2026-09-28), when `money` had become
     // Accounting and Payroll. The order is the order the sidebar renders, and
@@ -326,6 +326,8 @@ describe('navigationFor', () => {
       'fleet',
       'maintenance',
       'hr',
+      // The Dushanbe office, after HR and before Admin (§6.12, v11.68).
+      'office',
       'admin',
     ])
   })
@@ -748,6 +750,7 @@ describe('the sidebar only offers screens that exist', () => {
       'fleet',
       'maintenance',
       'hr',
+      'office',
       'admin',
     ])
   })

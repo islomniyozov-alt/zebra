@@ -922,6 +922,46 @@ export async function seedOrganization(
     }),
   )
 
+  // THE DUSHANBE OFFICE (migration 79, TMS §6.12): one expense, one person and
+  // one payment to them, so the three new tables are proved to hide something
+  // rather than proved to hide nothing.
+  record(
+    'officeExpense',
+    await db.officeExpense.create({
+      data: {
+        organizationId,
+        date: new Date('2026-12-01T00:00:00.000Z'),
+        category: 'RENT',
+        description: `Office rent ${tag}`,
+        paidTo: 'Landlord',
+        amountTjsDirams: 1_094_000,
+        rateTjsPerUsd4: 109_400,
+        amountUsdCents: 100_000,
+        enteredByUserId: user.id,
+      },
+    }),
+  )
+  const officeStaff = record(
+    'officeStaff',
+    await db.officeStaff.create({
+      data: { organizationId, name: `Updater ${tag}`, team: 'UPDATER' },
+    }),
+  )
+  record(
+    'officeStaffPayment',
+    await db.officeStaffPayment.create({
+      data: {
+        organizationId,
+        staffId: officeStaff.id,
+        date: new Date('2026-12-05T00:00:00.000Z'),
+        amountTjsDirams: 547_000,
+        rateTjsPerUsd4: 109_400,
+        amountUsdCents: 50_000,
+        enteredByUserId: user.id,
+      },
+    }),
+  )
+
   return { organizationId, companyId, userId: user.id, ids }
 }
 

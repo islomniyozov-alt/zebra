@@ -123,6 +123,11 @@ export const RESOURCES = [
   'settlement',
   'expense',
   'fuel',
+  // THE DUSHANBE OFFICE'S CASH BOOK (TMS §6.12, owner's brief 2026-12-17).
+  // NOT `expense`: that is the US side's money, Accounting's, and the brief
+  // keeps the two apart — a role that may read one must not thereby read the
+  // other. One resource for the whole section: expenses, staff pay, summary.
+  'office',
   // Records
   'customer',
   'document',
@@ -497,6 +502,13 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     'report:export',
   ]),
 
+  // THE DUSHANBE OFFICE AND NOTHING ELSE (TMS §6.12, brief D7). Not even
+  // SHELL_READ: the shell stopped reading `company` in v10.93, so leaving it
+  // out costs nothing and makes every other page — /companies included —
+  // answer 404. /account needs no permission and stays reachable, as for
+  // every role. tests/office-isolation.test.ts walks the pages to hold it.
+  OFFICE: new Set<Permission>([...crud('office'), 'office:export']),
+
   // Nothing in the operator application. The portal is a separate shell and a
   // driver sees their own load, their own documents, their own settlement.
   DRIVER: new Set<Permission>([
@@ -752,6 +764,17 @@ export const NAVIGATION: readonly NavGroup[] = [
       item('users', '/users', 'user'),
     ],
   },
+  // THE DUSHANBE OFFICE (TMS §6.12). After HR and before Admin. OWNER, ADMIN
+  // and OFFICE hold `office:read`; for OFFICE this is the whole sidebar.
+  {
+    key: 'office',
+    labelKey: 'nav.group.office',
+    items: [
+      item('officeExpenses', '/office/expenses', 'office'),
+      item('officeStaff', '/office/staff', 'office'),
+      item('officeSummary', '/office/summary', 'office'),
+    ],
+  },
   {
     key: 'admin',
     labelKey: 'nav.group.admin',
@@ -777,6 +800,31 @@ export const NAVIGATION: readonly NavGroup[] = [
     ],
   },
 ]
+
+/** Where an OFFICE member's day starts (TMS §6.12, brief D8). */
+export const OFFICE_HOME = '/office/expenses'
+
+/**
+ * THE FIRST SCREEN AFTER SIGN-IN, by role — the one place that decides it.
+ * A DRIVER goes to the portal (Phase 7 §9), an OFFICE member to the Dushanbe
+ * office, everyone else to the dashboard. The sign-in action, the login page
+ * and the dashboard all ask this, so the three cannot disagree.
+ */
+export function landingFor(role: Role): string {
+  if (role === 'DRIVER') return '/portal'
+  if (role === 'OFFICE') return OFFICE_HOME
+  return '/dashboard'
+}
+
+/**
+ * Where `/dashboard` (and `/`, which redirects to it) sends a role that may
+ * not read it, or null for a 404. Only OFFICE is sent on — §6.8's Office
+ * column says `redirect` — because the operator shell IS its home; a DRIVER
+ * keeps the 404 its column says, and reaches the portal from sign-in.
+ */
+export function dashboardRedirectFor(role: Role): string | null {
+  return role === 'OFFICE' ? landingFor(role) : null
+}
 
 /**
  * The navigation this session may see: entries that EXIST, filtered by

@@ -41,12 +41,16 @@ describe('which roles an actor may hand out', () => {
     expect(grantableRoles('OWNER')).toContain('OWNER')
   })
 
-  it.each<Role>(['ADMIN', 'MANAGER', 'DISPATCHER', 'ACCOUNTING', 'DRIVER'])(
-    '%s cannot mint an OWNER',
-    (role) => {
-      expect(grantableRoles(role)).not.toContain('OWNER')
-    },
-  )
+  it.each<Role>([
+    'ADMIN',
+    'MANAGER',
+    'DISPATCHER',
+    'ACCOUNTING',
+    'OFFICE',
+    'DRIVER',
+  ])('%s cannot mint an OWNER', (role) => {
+    expect(grantableRoles(role)).not.toContain('OWNER')
+  })
 
   it('still lets an ADMIN staff the company', () => {
     // The pair, per standing rule 11: the refusal above means something only
@@ -56,6 +60,8 @@ describe('which roles an actor may hand out', () => {
       'MANAGER',
       'DISPATCHER',
       'ACCOUNTING',
+      // §6.12, v11.68: granted like any other role.
+      'OFFICE',
       'DRIVER',
     ])
   })
@@ -68,6 +74,7 @@ describe('which roles an actor may hand out', () => {
       'DISPATCHER',
       'ACCOUNTING',
       'DRIVER',
+      'OFFICE',
     ]
     for (const actor of real) {
       for (const granted of grantableRoles(actor)) {

@@ -14,6 +14,7 @@ import { withSocketRetry } from '@/lib/socket-retry'
 import { logout } from '@/lib/auth'
 import { LOCALE_COOKIE } from '@/lib/locale'
 import { isLocale } from '@/lib/i18n'
+import { landingFor } from '@/lib/permissions'
 import type { MessageKey } from '@/lib/i18n'
 import {
   isolateMark,
@@ -163,7 +164,8 @@ export async function signInAction(
   // application refuses them there — and since Phase 7 step 2 (§9's landing
   // rule) a DRIVER is sent to the portal instead, where their own current
   // load is the first screen of the day.
-  redirect(result.role === 'DRIVER' ? '/portal' : '/dashboard')
+  // And an OFFICE member to the Dushanbe office (TMS §6.12): `landingFor`.
+  redirect(landingFor(result.role))
 }
 
 export async function signOutAction(): Promise<void> {

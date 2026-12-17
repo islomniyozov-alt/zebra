@@ -1,5 +1,6 @@
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
+import { dashboardRedirectFor } from '@/lib/permissions'
 import { currentUserCan, getSession, withCurrentOrg } from '@/lib/auth-context'
 import { getLocaleContext } from '@/lib/locale'
 import {
@@ -125,6 +126,11 @@ export default async function DashboardPage({
   // GAPS 26, MEASUREMENT ONLY: the page from its first line to the end of its
   // read fan-out, one structured line for the tail (`request-timing.ts`).
   const pageClock = stopwatch()
+  // An OFFICE member's home is the Dushanbe office (§6.8, §6.12): sent on
+  // rather than refused. Null for every other role, which is then asked.
+  const viewer = await getSession()
+  const onward = viewer ? dashboardRedirectFor(viewer.role) : null
+  if (onward) redirect(onward)
   if (!(await currentUserCan('read', 'dashboard'))) notFound()
 
   const { t, locale } = await getLocaleContext()

@@ -117,7 +117,16 @@ export type CreateUserOutcome =
  * three lines to prevent now.
  */
 export function grantableRoles(actor: Role): Role[] {
-  const all: Role[] = ['ADMIN', 'MANAGER', 'DISPATCHER', 'ACCOUNTING', 'DRIVER']
+  // OFFICE (TMS §6.12, brief D9) is granted like any other role, under the
+  // same limits `changeUserRole` applies to every role.
+  const all: Role[] = [
+    'ADMIN',
+    'MANAGER',
+    'DISPATCHER',
+    'ACCOUNTING',
+    'OFFICE',
+    'DRIVER',
+  ]
   return actor === 'OWNER' ? ['OWNER', ...all] : all
 }
 

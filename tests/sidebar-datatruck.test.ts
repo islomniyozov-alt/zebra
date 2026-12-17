@@ -41,6 +41,8 @@ describe('the owner’s sidebar', () => {
       ['Fleet Management', ['Trucks', 'Trailers', 'Inspections']],
       ['Maintenance', ['Work Orders']],
       ['HR Management', ['Drivers', 'Users']],
+      // §6.12, v11.68 — after HR, before Admin.
+      ['Dushanbe office', ['Expenses', 'Staff pay', 'Summary']],
       ['Admin', ['Authorities', 'Settings', 'Audit']],
     ])
   })
@@ -77,6 +79,10 @@ describe('the owner’s sidebar', () => {
         '/safety/dqf',
         '/safety/inspections',
         '/receivables/factoring',
+        // The Dushanbe office (§6.12, v11.68).
+        '/office/expenses',
+        '/office/staff',
+        '/office/summary',
       ]),
     )
     expect(hrefs).toHaveLength(new Set(hrefs).size)

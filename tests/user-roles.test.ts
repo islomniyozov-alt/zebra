@@ -48,7 +48,14 @@ describe('what the screen offers a row', () => {
     expect(byAdmin).not.toContain('OWNER')
     expect(byOwner).not.toContain('DRIVER')
     expect(byAdmin).not.toContain('DRIVER')
-    expect(byAdmin).toEqual(['ADMIN', 'MANAGER', 'DISPATCHER', 'ACCOUNTING'])
+    // OFFICE since v11.68 (§6.12): granted like any other role.
+    expect(byAdmin).toEqual([
+      'ADMIN',
+      'MANAGER',
+      'DISPATCHER',
+      'ACCOUNTING',
+      'OFFICE',
+    ])
   })
 })
 

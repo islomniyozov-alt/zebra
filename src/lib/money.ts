@@ -172,6 +172,38 @@ export function percentOfCents(cents: number, bps: number): number {
   return negative ? -rounded : rounded
 }
 
+/**
+ * An amount in one currency's minor unit, converted at a rate quoted as that
+ * currency per dollar in TEN-THOUSANDTHS, to US cents — rounded once.
+ *
+ * The third place this module rounds: the Dushanbe office's somoni (TMS
+ * §6.12, `office-money.ts`). Dirams and cents are both hundredths, so
+ *
+ *   10,940.00 TJS at 10.94  ->  1094000 x 10000 / 109400 = 100000 ($1,000.00)
+ *   100.00 TJS at 10.9400   ->    10000 x 10000 / 109400 = 914.077 -> 914
+ *   0.01 TJS at 0.0002      ->        1 x 10000 /      2 = 5000
+ *
+ * HALF UP ON THE ABSOLUTE VALUE, the rule `percentOfCents` keeps, done in
+ * integers: (2 x a x 10,000 + rate) / (2 x rate), truncated. A rate of zero or
+ * below is not a rate, and throws rather than dividing by it.
+ */
+export function minorAtRateToCents(minor: number, rate4: number): number {
+  if (!Number.isSafeInteger(rate4) || rate4 <= 0) {
+    throw new RangeError(`Not a rate: ${String(rate4)}`)
+  }
+  const negative = minor < 0
+  const absolute = Math.abs(minor)
+  // Integer division through the remainder, so no float quotient is truncated:
+  // both operands are safe integers and `%` on them is exact.
+  const numerator = 2 * absolute * 10_000 + rate4
+  const denominator = 2 * rate4
+  if (!Number.isSafeInteger(numerator)) {
+    throw new RangeError(`Amount too large to convert: ${String(minor)}`)
+  }
+  const rounded = (numerator - (numerator % denominator)) / denominator
+  return negative ? -rounded : rounded
+}
+
 /** Basis points as a plain percentage string. No symbol. Trailing zeros cut. */
 export function bpsToInput(bps: number): string {
   const whole = Math.trunc(bps / 100)
