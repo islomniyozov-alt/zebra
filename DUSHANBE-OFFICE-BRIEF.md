@@ -217,3 +217,218 @@ reading the source.
    person entering the row types the rate they paid at. A feed would be a
    third party in the request path (TMS: claim → call → write) and was not
    asked for.
+
+---
+
+## 6. The rework — employees, advances, monthly pay (owner's brief, 2026-12-17, after `eae4b04`)
+
+_Owner's second brief the same day. It REPLACES Staff pay (§1 item 4, D3,
+D6, D11) and the per-entry rate (§1 item 3, D1's "rate on the row as
+typed"); everything else above still holds. TMS-DESIGN-SYSTEM.md v11.72
+carries the screens (§6.12) and the routes (§6.8)._
+
+### 6.1 Scope (the owner's words, numbered as given)
+
+1. **Employees first.** A page "Employees": name, team (Dispatch /
+   Accounting / Safety / Fleet / Updater / Other), monthly salary in TJS,
+   start date, active. Opening an employee shows their ledger: salary
+   months, advances, payments, running balance.
+2. **Cash advances.** An "Advances" entry: employee, date, amount, currency,
+   note. Advances are deducted from that month's salary automatically; if
+   advances exceed the salary, the remainder carries to the next month.
+3. **Monthly pay view** ("Pay", one row per active employee for a chosen
+   month): salary − advances this month − carry-over = net to pay; paid so
+   far; remaining. "Record payment" from the row: date, amount, currency,
+   note. The month is settled when remaining = 0.
+4. **Currency on every money entry** (expenses, advances, payments): one
+   Amount field with a TJS/USD dropdown, TJS by default. ONE TJS-per-USD
+   rate lives in Settings → Dushanbe office; OWNER and ADMIN set it, and its
+   history is kept. Each row stores the amount, the currency, the rate in
+   force on its date, and the TJS and USD values; nothing is recomputed
+   later. The per-entry rate box is removed.
+5. **Expenses** keeps its categories, filters, search and Export CSV; its
+   add form becomes date, category, description, paid to, amount + currency.
+6. **Summary**, by month: salaries owed, advances, salary paid, expenses by
+   category, total office cost — in TJS and USD.
+7. OFFICE, OWNER and ADMIN enter everything here; ACCOUNTING and DISPATCH
+   see none of it. Old Staff pay rows migrate into payments against
+   employees, the employees made from the staff list.
+8. **Addendum 2.** The team list is Dispatch, Updater, Fleet, Accounting,
+   Safety, Cleaning, Other (replacing the earlier list). OWNER and ADMIN can
+   add a team later from Settings → Dushanbe office, without a code change.
+
+The rules are §1's: one predicate per behaviour, agreement tests with both
+sides above zero, guards watched failing, role isolation tests, 12/17/2026
+accepted.
+
+### 6.2 The data (migration 81)
+
+ONE migration, additive, applied to dev only after production has received
+the code before it (AGENTS.md deploy order: production first, THEN the next
+migration).
+
+| change                      | what                                                                                                                                                                                                                                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OfficeCurrency` (new enum) | `TJS`, `USD`                                                                                                                                                                                                                                   |
+| `OfficeRate` (new table)    | `effectiveFrom` (DATE), `rateTjsPerUsd4` (CHECK > 0), `setByUserId?`, `createdAt`. Append-only: a new rate is a new row; nothing edits or deletes one.                                                                                         |
+| `OfficeSalary` (new table)  | `staffId` → `OfficeStaff` (NO ACTION), `fromMonth` (DATE, the first of a month — CHECK), `amountTjsDirams` (CHECK ≥ 0), `createdAt`, `updatedAt`; UNIQUE (`staffId`, `fromMonth`).                                                             |
+| `OfficeAdvance` (new table) | `staffId` → `OfficeStaff` (NO ACTION), `date`, `currency`, `amountMinor`, `rateTjsPerUsd4`, `amountTjsDirams`, `amountUsdCents`, `note?`, `enteredByUserId?`, `deletedAt?`, `deletedByUserId?`, `createdAt`, `updatedAt`.                      |
+| `OfficeCustomTeam` (new)    | `name` (UNIQUE per organization), `createdByUserId?`, `createdAt`. A team OWNER or ADMIN added in Settings (R10).                                                                                                                              |
+| `OfficeStaff` (kept)        | gains `startDate` (DATE); its `team` enum column becomes `teamKey` (TEXT), and the `OfficeTeam` enum is dropped (R10). The table keeps its name — it IS the employee list, and keeping it means the old rows are the employees without a copy. |
+| `OfficeStaffPayment` (kept) | gains `currency` (default `TJS`), `amountMinor`, `payMonth` (DATE, the first of a month — CHECK). These rows are the payments against employees.                                                                                               |
+| `OfficeExpense` (kept)      | gains `currency` (default `TJS`) and `amountMinor`.                                                                                                                                                                                            |
+
+The three new tables carry `organizationId` behind row-level security
+(ENABLE + FORCE, `org_isolation`), each with its fixture row in the same
+commit.
+
+**The old rows, moved by the migration itself:** every `OfficeStaff` row
+gets `startDate` = its earliest payment's date, or the day it was created if
+it has none, and one `OfficeSalary` row of 0 from that month — the salary
+was never recorded, so the migration does not invent one; the owner sets
+it on the employee. Every payment and expense gets `currency` = TJS,
+`amountMinor` = its TJS amount, and a payment `payMonth` = the month of its
+date. Each organization with office rows gets ONE `OfficeRate`: the rate
+on its most recently entered row, effective from its earliest row's date,
+so an entry dated inside the old history has a rate in force. On dev at
+the time of writing all three old tables are EMPTY (read 2026-12-17), and
+production received migration 79 the same evening; whatever office rows it
+holds when 81 is applied are moved the same way, by the migration.
+
+ADDITIVE but for one column: `OfficeStaff.team` and its enum become
+`teamKey`, the old value copied as text (every old code is a built-in code
+of the same name), with the grep that proves nothing else reads the enum in
+the migration's comment. No default, constraint or index is removed. The new NOT NULL columns on old tables are filled by the migration
+before the constraint, and every writer in `src/lib/office.ts` sets them.
+
+### 6.3 Decisions taken to build it
+
+**R1 — The rate in force on a date** is the `OfficeRate` row with the
+latest `effectiveFrom` on or before that date, the newest entered if two
+share the day. ONE function (`rateInForce`). An entry dated before every
+rate is refused by name ("No TJS-per-USD rate is in force on that date —
+OWNER or ADMIN sets it in Settings → Dushanbe office"), never saved at some
+other rate. Setting a rate is `organization:update` (OWNER, ADMIN), on the
+Settings page, beside the authority settings; OFFICE reads the rate in
+force on every form and cannot set it. Settings shows the history, newest
+first.
+
+**R2 — One amount, its currency, both figures stored.** A TJS entry of
+1,094.00 at 10.94 stores `amountMinor` 109400 dirams, `amountTjsDirams`
+109400 and `amountUsdCents` = 10000. A USD entry of 100.00 stores
+`amountMinor` 10000 cents, `amountUsdCents` 10000 and `amountTjsDirams` =
+cents × rate ÷ 10,000, half-up. Both conversions live in money.ts, the one
+module that rounds, and are called at saving only (`officeAmounts`).
+Editing an expense is a new save at the rate in force on its (possibly new)
+date — the audit row keeps the old figures.
+
+**R3 — Salary has a history (`OfficeSalary`).** The employee form's monthly
+salary is the salary from the START month for a new employee, and from the
+CURRENT month (Dushanbe) when an existing employee's salary is changed —
+earlier months keep the figure they were owed at. Deactivating writes a
+salary of 0 from NEXT month (this month is still owed); activating again
+writes the last non-zero salary from this month. So a month owes the salary
+in force for it, and nothing about a past month moves when today's salary
+does. A month before the start month owes nothing.
+
+**R4 — Which month an entry belongs to.** An advance belongs to the month
+of its date. A payment belongs to the month it was recorded FOR
+(`payMonth`): "Record payment" on February's row pays February even when it
+is handed over on March 3rd.
+
+**R5 — The month's arithmetic, ONE function (`payMonthLine`)**, in TJS
+dirams, for one employee and one month:
+
+    carry-in    = the previous month's carry-out (0 before the first month)
+    net to pay  = max(0, salary − advances − carry-in)
+    remaining   = max(0, salary − advances − carry-in − paid)
+    carry-out   = max(0, advances + carry-in + paid − salary)
+    settled     = salary > 0 and remaining = 0
+
+An advance (or a payment) beyond the month's salary carries to the next
+month as carry-over, as the brief says; an unpaid remainder does NOT roll
+forward into next month's row — it stays the month's own remaining, and the
+employee's running balance carries it. **Running balance** after a month =
+every salary owed so far − every advance − every payment, in TJS: positive,
+the office owes the employee; negative, the employee owes the office. The
+ledger, the Pay view and the Summary all read `payMonthLine`, so a month's
+figures are the same number on all three.
+
+**R6 — The Pay view's rows** are every ACTIVE employee, plus any inactive
+one with a salary, an advance or a payment in that month (so paying out a
+leaver's last month is possible). The month is `?month=YYYY-MM`, this
+month in Dushanbe by default. "Record payment" opens the form on the row,
+prefilled with the remaining amount in TJS. Status: Settled / Open.
+
+**R7 — The Summary**, one line per month: Salaries owed, Advances, Salary
+paid, Expenses, Total office cost — and the eight expense categories in a
+second table (§7.1.7's nine-column cap). **Total office cost = salaries
+owed + expenses**: advances and payments are cash against what is owed, and
+adding them as well would count the same somoni twice. Salaries owed in USD
+is the month's TJS at the rate in force on the month's last day (the only
+figure here not stored on a row, because a salary is not an entry); every
+other USD figure is a sum of stored cents. The split by staff team is
+dropped — the brief's list does not have it. One currency on screen at a
+time (TJS by default, a toggle for USD); the CSV carries both.
+
+**R8 — Pages and routes.** The group becomes Expenses (`/office/expenses`),
+Employees (`/office/employees`, and `/office/employees/[id]` for the
+ledger), Advances (`/office/advances`), Pay (`/office/pay`), Summary
+(`/office/summary`). Staff pay (`/office/staff`) and its export are
+removed. Exports: Expenses and Summary keep theirs. OFFICE still lands on
+Expenses.
+
+**R9 — Deletes.** Advances and payments are soft-deleted like expenses
+(`liveOfficeRow`, audited as DELETE), from the employee's ledger and from
+the Advances list. No edit for an advance or a payment in this step — a
+wrong one is deleted and entered again, which keeps each figure's rate the
+one in force when it was saved.
+
+**R10 — Teams (addendum 2).** The seven built-in teams — DISPATCH, UPDATER,
+FLEET, ACCOUNTING, SAFETY, CLEANING, OTHER, in that order — are code
+(`OFFICE_TEAMS`), translated EN and RU. A team added in Settings is an
+`OfficeCustomTeam` row with the name as typed (unique in the organization,
+case-insensitively; blank refused). An employee's `teamKey` is a built-in
+code or an added team's id, and ONE function (`officeTeamKey`) decides
+whether a key is valid here. The team select lists the built-ins but OTHER,
+then the added teams by name, then OTHER. No team is renamed or deleted in
+this step. Adding one is `organization:update` (OWNER, ADMIN), beside the
+rate. The old enum's values are all built-in codes, so the old rows keep
+their teams; the old list's order (Dispatch, Accounting, Safety, Fleet,
+Updater, Other) gives way to the owner's.
+
+### 6.4 Acceptance
+
+- [ ] Migration 81 applied to dev after production has received
+      `eae4b04` or later; its file pushed before any CI run.
+- [ ] A fixture row for `OfficeRate`, `OfficeSalary`, `OfficeAdvance`;
+      `tests/isolation-coverage.test.ts` green.
+- [ ] An entry with no rate in force is refused by name; a TJS entry and a
+      USD entry each store both figures at the rate in force on their date;
+      a rate of 0 is refused.
+- [ ] `payMonthLine`: an advance above the salary carries the excess to the
+      next month and nothing more; a payment to remaining 0 settles the
+      month.
+- [ ] Agreement, both sides above zero: the Summary's salaries owed,
+      advances and salary paid for a month equal the Pay view's column
+      totals for that month; its expenses equal the Expenses list's total
+      over the month; the employee ledger's running balance equals owed −
+      advances − paid over the same months.
+- [ ] OFFICE reaches the five routes and `/office/employees/[id]` and no
+      other; ACCOUNTING and DISPATCHER reach none of them; OFFICE cannot set
+      the rate.
+- [ ] The team select offers the seven built-ins in the owner's order and
+      every added team; adding a team in Settings needs no code; a key that is
+      neither is refused; OFFICE cannot add one.
+- [ ] EN and RU labels for every word on the five pages and the Settings
+      section.
+
+### 6.5 Flags
+
+4. **81 follows production.** Production received migrations 79 and 80
+   and `eae4b04` on 2026-12-17 (the other session's dispatch). 81 is
+   applied to dev and pushed only after that deploy's drift and sign-in
+   check report, by AGENTS.md's order.
+5. **Migrated employees owe 0 a month** until their salary is entered (R3,
+   §6.2); their old payments then read as paid against nothing, a negative
+   balance, until it is.
