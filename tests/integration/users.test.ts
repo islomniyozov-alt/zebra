@@ -3,6 +3,8 @@ import { retryingClient } from '../retrying-client'
 import { withOrg } from '@/lib/tenancy'
 import { LOAD_WRITE_TIMEOUT_MS } from '@/lib/loads'
 import { createUser, listUsers, setUserActive } from '@/lib/users'
+import { login } from '@/lib/auth'
+import { landingFor } from '@/lib/permissions'
 import { dropOrganization, seedOrganization, type OrgFixture } from './fixtures'
 import type { PrismaClient } from '@/generated/prisma/client'
 
@@ -191,6 +193,43 @@ describe('creating', () => {
     )
     expect(allowed.ok).toBe(true)
   })
+})
+
+// The owner's report 2026-12-17: an OFFICE member created in Admin → Users
+// was answered "That email and password do not match". This is the whole path
+// the person takes — created by an OWNER or an ADMIN, then signed in with the
+// temporary password the form showed — against the real database, ending on
+// the office's own landing. The refusal beside it is the same address with a
+// wrong password, so a pass is not a login that accepts anything.
+describe('an OFFICE member signs in with the temporary password', () => {
+  for (const actor of ['OWNER', 'ADMIN'] as const) {
+    it(`created by an ${actor}`, async () => {
+      const email = address(`office-${actor.toLowerCase()}`)
+      const created = await inOrg(orgA, (tx) =>
+        createUser(tx, orgA.organizationId, actor, {
+          name: `Office by ${actor}`,
+          email,
+          role: 'OFFICE',
+          companyIds: [],
+        }),
+      )
+      expect(created.ok).toBe(true)
+      if (!created.ok) return
+
+      const wrong = await login(app, { email, password: 'not-the-one' })
+      expect(wrong).toEqual({ ok: false, reason: 'invalid_credentials' })
+
+      const signedIn = await login(app, {
+        email,
+        password: created.temporaryPassword,
+      })
+      expect(signedIn.ok).toBe(true)
+      if (!signedIn.ok) return
+      expect(signedIn.role).toBe('OFFICE')
+      expect(signedIn.context.organizationId).toBe(orgA.organizationId)
+      expect(landingFor(signedIn.role)).toBe('/office/expenses')
+    })
+  }
 })
 
 describe('deactivating', () => {
