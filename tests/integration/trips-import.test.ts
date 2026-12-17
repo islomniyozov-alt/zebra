@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { retryingClient } from '../retrying-client'
-import { withOrg } from '@/lib/tenancy'
+import { runInOrg, withOrg } from '@/lib/tenancy'
+import { createPrismaClient, statementsOf } from '@/lib/db'
 import { LOAD_WRITE_TIMEOUT_MS, loadSearchWhere } from '@/lib/loads'
 import { ensureRelayCustomer } from '@/lib/relay-import'
 import { planTrips } from '@/lib/trips-import'
@@ -9,6 +10,7 @@ import {
   createTripLoad,
   enrichLoad,
   planTripWrite,
+  planTripWrites,
   resolveFacilities,
   resolveTripCrew,
   tripFacilityCodes,
@@ -1867,4 +1869,88 @@ describe('the crew a completed file names', () => {
     await owner.truck.delete({ where: { id: b.id } })
     await owner.company.delete({ where: { id: second.id } })
   })
+})
+
+// ---------------------------------------------------------------------------
+// A MONTH'S FILE IN ONE READ (TMS §7.15, v11.68). The preview used to await
+// `planTripWrite` once per trip inside one read transaction; on 2026-12-17 a
+// 307-trip export expired that transaction after 25 trips and "Read the file"
+// answered a bare 500. `planTripWrites` decides the whole file in ONE
+// statement, and must decide every trip exactly as `planTripWrite` does —
+// that agreement is what lets the preview and the write share a sentence.
+// ---------------------------------------------------------------------------
+describe('the preview decides a whole file in one read', () => {
+  it('agrees with planTripWrite on every trip, picks the oldest of two loads, and costs one statement', async () => {
+    const customerId = await inOrg(
+      async (tx) => (await ensureRelayCustomer(tx, organizationId)).id,
+    )
+    const book = (tripId: string, suffix: string, data = {}) =>
+      owner.load.create({
+        data: {
+          organizationId,
+          companyId,
+          customerId,
+          loadNumber: `RW-${tripId}-${suffix}`,
+          referenceNumber: tripId,
+          ...data,
+        },
+        select: { id: true },
+      })
+    const ids = {
+      rated: `T-RW-RATED-${nonce}`,
+      twice: `T-RW-TWICE-${nonce}`,
+      cancelled: `T-RW-CANC-${nonce}`,
+      fresh: `T-RW-FRESH-${nonce}`,
+    }
+    await book(ids.rated, 'a', { linehaulCents: 120_000 })
+    const older = await book(ids.twice, 'a', { linehaulCents: 50_000 })
+    const newer = await book(ids.twice, 'b')
+    await book(ids.cancelled, 'a', { isCancelled: true })
+
+    const plan = planTrips(
+      Object.values(ids).map((tripId) => leg({ tripId, loadId: tripId })),
+    )
+    expect(plan.trips).toHaveLength(4)
+
+    const client = createPrismaClient(process.env.DATABASE_URL!)
+    try {
+      const { writes, cost, single } = await runInOrg(
+        client,
+        organizationId,
+        async (tx) => {
+          const at = statementsOf(client)!
+          const writes = await planTripWrites(tx, plan.trips)
+          const cost = statementsOf(client)! - at
+          const single = new Map<string, unknown>()
+          for (const trip of plan.trips) {
+            single.set(trip.tripId, await planTripWrite(tx, trip))
+          }
+          return { writes, cost, single }
+        },
+        {
+          attribution: { userId, ip: null, userAgent: 'trips-import.test' },
+          maxWaitMs: 20_000,
+          timeoutMs: LOAD_WRITE_TIMEOUT_MS,
+        },
+      )
+
+      expect(cost).toBe(1)
+      expect(Object.fromEntries(writes)).toEqual(Object.fromEntries(single))
+      expect(writes.get(ids.fresh)).toEqual({ action: 'create' })
+      expect(writes.get(ids.rated)).toMatchObject({
+        action: 'enrich',
+        hasRate: true,
+      })
+      expect(writes.get(ids.cancelled)).toMatchObject({ isCancelled: true })
+      // THE OLDEST OF THE TWO, by id — the same load `planTripWrite` picks.
+      expect([older.id, newer.id].sort()[0]).toBe(older.id)
+      expect(writes.get(ids.twice)).toMatchObject({
+        action: 'enrich',
+        loadId: older.id,
+        hasRate: true,
+      })
+    } finally {
+      await client.$disconnect()
+    }
+  }, 300_000)
 })

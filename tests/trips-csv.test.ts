@@ -9,6 +9,7 @@ import {
   tripTime,
 } from '@/lib/trips-csv'
 import { parseCsv, parseRelayCsv } from '@/lib/relay-csv'
+import { planTrips } from '@/lib/trips-import'
 import { isEmptyLeg, isUnclassifiedLeg, legPurpose } from '@/lib/leg-purpose'
 
 // ---------------------------------------------------------------------------
@@ -739,5 +740,40 @@ describe('the three answers a shipper account can get', () => {
     // meaningless on freight that carries no account at all.
     expect(isUnclassifiedLeg('')).toBe(false)
     expect(isUnclassifiedLeg(null)).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// THE DECEMBER MONTH EXPORT (TMS §7.15, v11.68). The file "Read the file"
+// answered a 500 on, 2026-12-17: 419 legs, 307 trips. It joins the sweep
+// above by being in it; this names it, so its counts and its columns are
+// held rather than averaged in. Gitignored like the rest, so it skips on CI.
+// ---------------------------------------------------------------------------
+const DECEMBER = join(CORPUS, 'Trips_1217_1715-7c3d.csv')
+
+describe.skipIf(!existsSync(DECEMBER))('the December month export', () => {
+  const text = existsSync(DECEMBER) ? readFileSync(DECEMBER, 'utf8') : ''
+
+  it('reads every leg with no unreadable row', () => {
+    const { legs, problems } = parseTripsCsv(text)
+    expect(problems).toEqual([])
+    expect(legs).toHaveLength(419)
+    // 343 Trip IDs on the legs, grouped into the 307 trips the screen shows.
+    expect(new Set(legs.map((l) => l.tripId)).size).toBe(343)
+    expect(planTrips(legs, 'trip').trips).toHaveLength(307)
+    // ONE LEG RUNS THREE STOPS — the reason the Stop 3 block is in the header.
+    expect(legs.filter((l) => l.stops.length === 3)).toHaveLength(1)
+    expect(legs.reduce((sum, l) => sum + l.stops.length, 0)).toBe(839)
+  })
+
+  it('carries the sweep’s columns plus the Stop 3 block, and nothing moved', () => {
+    const header = text
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/, 1)[0]!
+      .split(',')
+    expect(header).toHaveLength(71)
+    expect(header.slice(0, 3)).toEqual(['Block ID', 'Trip ID', 'Block/Trip'])
+    expect(header.filter((c) => /^Stop 3\b/.test(c))).toHaveLength(14)
+    expect(header.some((c) => /^Stop 4\b/.test(c))).toBe(false)
   })
 })

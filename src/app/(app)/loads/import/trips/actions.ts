@@ -16,6 +16,7 @@ import {
   createTripLoad,
   enrichLoad,
   planTripWrite,
+  planTripWrites,
   resolveFacilities,
   resolveTripCrew,
   facilitiesMissingAddress,
@@ -94,55 +95,80 @@ export async function tripsImportAction(
   const signature = planSignature(plan)
 
   // --- what it would do, decided against the database ----------------------
-  const decided = await withCurrentOrg('read', 'load', async (tx) => {
-    const references = plan.trips.map((trip) => trip.tripId)
-    const existing = await tx.load.findMany({
-      where: { deletedAt: null, referenceNumber: { not: null } },
-      select: { referenceNumber: true },
-      take: 5_000,
+  //
+  // A FIXED NUMBER OF STATEMENTS, WHATEVER THE FILE'S SIZE (TMS §7.15,
+  // v11.68). This loop used to await `planTripWrite` once per trip; a month's
+  // export of 307 trips expired the 10-second read transaction after 25 of
+  // them on 2026-12-17 and "Read the file" answered a bare 500. Which trips
+  // already have a load is now one read, `planTripWrites`, which decides each
+  // trip through the same `decisionFor` the write's per-trip call uses.
+  let decided
+  try {
+    decided = await withCurrentOrg('read', 'load', async (tx) => {
+      const references = plan.trips.map((trip) => trip.tripId)
+      const existing = await tx.load.findMany({
+        where: { deletedAt: null, referenceNumber: { not: null } },
+        select: { referenceNumber: true },
+        take: 5_000,
+      })
+
+      const codes = [...new Set(plan.trips.flatMap(tripFacilityCodes))]
+      const facilities = await resolveFacilities(tx, codes)
+      // TWO QUERIES FOR THE WHOLE FILE, not two per trip — see `resolveTripCrew`.
+      // The preview resolves the crew with the same function the write does, which
+      // is the same reason `planTripWrite` is shared: the sentence a dispatcher
+      // confirms is produced by the code that later acts.
+      const resolveCrew = await resolveTripCrew(tx, plan.trips)
+      const writes = await planTripWrites(tx, plan.trips)
+
+      const rows = []
+      for (const trip of plan.trips) {
+        const write = writes.get(trip.tripId)!
+        const crew = crewSeatFor(trip, resolveCrew)
+        // TWO DIFFERENT PROBLEMS, COUNTED SEPARATELY (item 2, round 2).
+        //
+        // `unresolved` has always meant "the book has no row for this code" —
+        // the import writes the code as the stop name and nothing else. Widening
+        // it to cover a facility that HAS a row and no street would change what
+        // that number has meant since it was written, and the two need different
+        // fixes: one is a missing facility, the other is a facility missing a
+        // street. MEM4-DRAY on load 1013 is the second, and was invisible.
+        const unresolved = tripFacilityCodes(trip).filter(
+          (code) => !facilities.has(code),
+        )
+        const noAddress = facilitiesMissingAddress(
+          tripFacilityCodes(trip),
+          facilities,
+        )
+        rows.push({ trip, write, unresolved, noAddress, crew })
+      }
+
+      return {
+        rows,
+        near: nearMissWarnings(
+          plan,
+          existing
+            .map((load) => load.referenceNumber)
+            .filter((value): value is string => value !== null),
+        ),
+        references,
+      }
     })
-
-    const codes = [...new Set(plan.trips.flatMap(tripFacilityCodes))]
-    const facilities = await resolveFacilities(tx, codes)
-    // TWO QUERIES FOR THE WHOLE FILE, not two per trip — see `resolveTripCrew`.
-    // The preview resolves the crew with the same function the write does, which
-    // is the same reason `planTripWrite` is shared: the sentence a dispatcher
-    // confirms is produced by the code that later acts.
-    const resolveCrew = await resolveTripCrew(tx, plan.trips)
-
-    const rows = []
-    for (const trip of plan.trips) {
-      const write = await planTripWrite(tx, trip)
-      const crew = crewSeatFor(trip, resolveCrew)
-      // TWO DIFFERENT PROBLEMS, COUNTED SEPARATELY (item 2, round 2).
-      //
-      // `unresolved` has always meant "the book has no row for this code" —
-      // the import writes the code as the stop name and nothing else. Widening
-      // it to cover a facility that HAS a row and no street would change what
-      // that number has meant since it was written, and the two need different
-      // fixes: one is a missing facility, the other is a facility missing a
-      // street. MEM4-DRAY on load 1013 is the second, and was invisible.
-      const unresolved = tripFacilityCodes(trip).filter(
-        (code) => !facilities.has(code),
-      )
-      const noAddress = facilitiesMissingAddress(
-        tripFacilityCodes(trip),
-        facilities,
-      )
-      rows.push({ trip, write, unresolved, noAddress, crew })
-    }
-
+  } catch (error) {
+    // IN WORDS, NEVER A BARE 500 (§7.15). Logged with what failed, so the
+    // worker's log carries the message and not only a stack.
+    console.error('[zebra.trips] the preview could not be decided', {
+      trips: plan.trips.length,
+      error: error instanceof Error ? error.message : String(error),
+    })
     return {
-      rows,
-      near: nearMissWarnings(
-        plan,
-        existing
-          .map((load) => load.referenceNumber)
-          .filter((value): value is string => value !== null),
+      ...EMPTY_TRIPS_IMPORT,
+      error: t('trips.error.previewFailed').replace(
+        '{count}',
+        String(plan.trips.length),
       ),
-      references,
     }
-  })
+  }
 
   const view = {
     // ONE BUILDER FOR THE ROW, in src/lib/trips-preview.ts, where a test can

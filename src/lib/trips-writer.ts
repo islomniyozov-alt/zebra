@@ -1,3 +1,4 @@
+import type { Prisma } from '@/generated/prisma/client'
 import { createLoad, recomputeTotals, type StopInput } from './loads'
 // FROM THE DATATRUCK MODULE ON PURPOSE, and it is the only thing taken from it.
 // `importEventAt` is not a Datatruck rule: it is the discriminated union that
@@ -822,38 +823,90 @@ export interface TripEnrichFacts {
 export async function planTripWrite(
   tx: TxClient,
   trip: PlannedTrip,
-): Promise<
-  | { action: 'create' }
-  | ({ action: 'enrich'; loadId: string } & TripEnrichFacts)
-> {
+): Promise<TripWriteDecision> {
   const existing = await tx.load.findFirst({
     // EXACT. No prefix stripping, no case folding, no trimming beyond what the
     // parser already did.
     where: { referenceNumber: trip.tripId, deletedAt: null },
-    select: {
-      id: true,
-      dispatchedMiles: true,
-      linehaulCents: true,
-      operationalStatus: true,
-      isCancelled: true,
-      billingStatus: true,
-      driverId: true,
-      truckId: true,
-      _count: { select: { stops: true } },
-      // THE LIFECYCLE THIS EXISTS FOR. A trip imported from an Upcoming export
-      // has stops and mileage and no check-ins; the same trip exported after it
-      // runs is the ONLY place the check-ins live. Counting stops alone made
-      // the second file read as "already complete", so the actual times could
-      // never reach a load that had been booked first — which is the normal
-      // order of events, not an edge case.
-      stops: {
-        where: { arrivedAt: { not: null } },
-        select: { id: true },
-        take: 1,
-      },
-    },
+    select: TRIP_LOAD_FACTS,
+    // THE OLDEST, so this and `planTripWrites` pick the same load when two
+    // carry one Trip ID. Unordered, `findFirst` was whichever the plan met.
+    orderBy: { id: 'asc' },
   })
+  return decisionFor(existing)
+}
 
+/** What `planTripWrite` decides, for one trip. */
+export type TripWriteDecision =
+  | { action: 'create' }
+  | ({ action: 'enrich'; loadId: string } & TripEnrichFacts)
+
+/**
+ * `planTripWrite` for a whole file, in ONE read (TMS §7.15, v11.68).
+ *
+ * THE PREVIEW USED TO CALL `planTripWrite` ONCE PER TRIP, inside one read
+ * transaction with the 10-second budget. A month's export — 307 trips — made
+ * 307 reads at ~200 ms each from the Worker, and on 2026-12-17 the
+ * transaction expired after 25 of them: "Read the file" answered a bare 500.
+ * Which trips already have a load is now decided by Trip ID in one statement,
+ * and each trip gets the same facts the per-trip read gives, through the same
+ * `decisionFor` — so the preview and the write still agree by construction.
+ *
+ * A trip with no load is `create`; a Trip ID carried by two loads gets the
+ * oldest, as `planTripWrite` does.
+ */
+export async function planTripWrites(
+  tx: TxClient,
+  trips: readonly PlannedTrip[],
+): Promise<Map<string, TripWriteDecision>> {
+  const tripIds = [...new Set(trips.map((trip) => trip.tripId))]
+  const loads =
+    tripIds.length === 0
+      ? []
+      : await tx.load.findMany({
+          where: { referenceNumber: { in: tripIds }, deletedAt: null },
+          select: { ...TRIP_LOAD_FACTS, referenceNumber: true },
+          orderBy: { id: 'asc' },
+        })
+  const oldest = new Map<string, (typeof loads)[number]>()
+  for (const load of loads) {
+    if (load.referenceNumber !== null && !oldest.has(load.referenceNumber)) {
+      oldest.set(load.referenceNumber, load)
+    }
+  }
+  return new Map(
+    tripIds.map((tripId) => [tripId, decisionFor(oldest.get(tripId) ?? null)]),
+  )
+}
+
+/** The columns both readers take, so the two cannot drift apart. */
+const TRIP_LOAD_FACTS = {
+  id: true,
+  dispatchedMiles: true,
+  linehaulCents: true,
+  operationalStatus: true,
+  isCancelled: true,
+  billingStatus: true,
+  driverId: true,
+  truckId: true,
+  _count: { select: { stops: true } },
+  // THE LIFECYCLE THIS EXISTS FOR. A trip imported from an Upcoming export
+  // has stops and mileage and no check-ins; the same trip exported after it
+  // runs is the ONLY place the check-ins live. Counting stops alone made
+  // the second file read as "already complete", so the actual times could
+  // never reach a load that had been booked first — which is the normal
+  // order of events, not an edge case.
+  stops: {
+    where: { arrivedAt: { not: null } },
+    select: { id: true },
+    take: 1,
+  },
+} as const satisfies Prisma.LoadSelect
+
+type TripLoadFacts = Prisma.LoadGetPayload<{ select: typeof TRIP_LOAD_FACTS }>
+
+/** One decision from one load's facts — the single home both readers share. */
+function decisionFor(existing: TripLoadFacts | null): TripWriteDecision {
   if (!existing) return { action: 'create' }
 
   return {

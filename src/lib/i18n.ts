@@ -1786,6 +1786,8 @@ const en = {
   'trips.subtitle':
     'One row per leg, with mileage and no rate. Nothing is booked until you confirm.',
   'trips.error.noTrips': 'That file has no trips in it.',
+  'trips.error.previewFailed':
+    'Could not read this file ({count} trips) against Zebra just now. Nothing was written. Try Read the file again.',
   'trips.action.create': 'books a new load',
   'trips.action.unchanged': 'already has its stops and mileage',
   'trips.action.cancelled': 'load is cancelled — skipped',
@@ -5554,6 +5556,8 @@ const ru: Dictionary = {
   'trips.subtitle':
     'Одна строка на плечо, с пробегом и без ставки. Ничего не оформляется до подтверждения.',
   'trips.error.noTrips': 'В файле нет рейсов.',
+  'trips.error.previewFailed':
+    'Не удалось сверить этот файл ({count} рейсов) с Zebra. Ничего не записано. Нажмите «Прочитать файл» ещё раз.',
   'trips.action.create': 'создаст груз',
   'trips.action.unchanged': 'остановки и пробег уже есть',
   'trips.action.cancelled': 'груз отменён — пропущен',
