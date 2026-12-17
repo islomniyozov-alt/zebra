@@ -5,15 +5,28 @@ import { useActionState, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Select, type SelectOption } from '@/components/ui/Select'
-import { formatCents } from '@/lib/money'
-import { officeUsdCents, parseRate, parseTjs } from '@/lib/office-money'
+import { normalizeTypedDate } from '@/lib/typed-date'
 import {
+  formatMinor,
+  formatRate,
+  officeAmounts,
+  OFFICE_CURRENCIES,
+  parseAmount,
+  rateInForce,
+  type OfficeCurrencyCode,
+  type RateStep,
+} from '@/lib/office-money'
+import {
+  addTeamAction,
+  deleteAdvanceAction,
   deleteExpenseAction,
   deletePaymentAction,
+  saveAdvanceAction,
+  saveEmployeeAction,
   saveExpenseAction,
   savePaymentAction,
-  saveStaffAction,
-  setStaffActiveAction,
+  setEmployeeActiveAction,
+  setRateAction,
   type OfficeFormState,
 } from './actions'
 
@@ -30,9 +43,11 @@ export interface FormWords {
   cancel: string
   date: string
   dateHint: string
+  amount: string
+  currency: string
+  rateOn: string
+  noRate: string
   tjs: string
-  rate: string
-  rateHint: string
   usd: string
 }
 
@@ -52,58 +67,80 @@ function ErrorLine({
 }
 
 /**
- * TJS, rate, and the USD figure they make — shown as it is typed, so what is
- * saved is what was seen (§6.12). The same `officeUsdCents` the save calls.
+ * The amount, its currency, and what will be stored (§6.12, brief §6 R2):
+ * the rate in force on the typed date and the other currency's figure, from
+ * the same `rateInForce` and `officeAmounts` the save calls — so what is saved
+ * is what was seen.
  */
-function MoneyFields({
+function AmountFields({
   idPrefix,
   words,
-  tjs,
-  rate,
+  rates,
+  date,
+  amount,
+  currency,
   locale,
 }: {
   idPrefix: string
   words: FormWords
-  tjs: string
-  rate: string
+  rates: readonly RateStep[]
+  date: string
+  amount: string
+  currency: OfficeCurrencyCode
   locale: string
 }) {
-  const [typedTjs, setTjs] = useState(tjs)
-  const [typedRate, setRate] = useState(rate)
-  const amount = parseTjs(typedTjs)
-  const quote = parseRate(typedRate)
-  const usd =
-    amount.ok && quote.ok
-      ? formatCents(officeUsdCents(amount.value, quote.value), locale)
-      : '—'
+  const [typed, setTyped] = useState(amount)
+  const [unit, setUnit] = useState<OfficeCurrencyCode>(currency)
+  const iso = normalizeTypedDate(date, new Date())
+  const rate = iso === null ? null : rateInForce(rates, iso)
+  const parsed = parseAmount(typed)
+  const stored =
+    rate !== null && parsed.ok ? officeAmounts(unit, parsed.value, rate) : null
+  const other =
+    stored === null
+      ? '—'
+      : unit === 'TJS'
+        ? `${formatMinor(stored.amountUsdCents, locale)} ${words.usd}`
+        : `${formatMinor(stored.amountTjsDirams, locale)} ${words.tjs}`
   return (
     <>
       <Input
-        id={`${idPrefix}-tjs`}
-        label={words.tjs}
-        name="tjs"
+        id={`${idPrefix}-amount`}
+        label={words.amount}
+        name="amount"
         inputMode="decimal"
-        value={typedTjs}
-        onChange={(event) => setTjs(event.target.value)}
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
         required
       />
-      <Input
-        id={`${idPrefix}-rate`}
-        label={words.rate}
-        name="rate"
-        inputMode="decimal"
-        value={typedRate}
-        onChange={(event) => setRate(event.target.value)}
-        hint={rate !== '' ? words.rateHint : undefined}
-        required
+      <Select
+        id={`${idPrefix}-currency`}
+        label={words.currency}
+        name="currency"
+        value={unit}
+        onChange={(event) =>
+          setUnit(event.target.value === 'USD' ? 'USD' : 'TJS')
+        }
+        options={OFFICE_CURRENCIES.map((code) => ({
+          value: code,
+          label: code === 'TJS' ? words.tjs : words.usd,
+        }))}
       />
       <div className="flex flex-col gap-z1">
-        <span className="text-sm font-medium text-ink-2">{words.usd}</span>
+        <span className="text-sm font-medium text-ink-2">
+          {rate === null
+            ? words.rateOn
+            : `${words.rateOn} ${formatRate(rate, locale)}`}
+        </span>
         <output
-          htmlFor={`${idPrefix}-tjs ${idPrefix}-rate`}
+          htmlFor={`${idPrefix}-amount ${idPrefix}-currency`}
           className="flex h-control items-center font-mono text-base tabular-nums text-ink"
         >
-          {usd}
+          {rate === null && iso !== null ? (
+            <span className="text-sm text-warning">{words.noRate}</span>
+          ) : (
+            other
+          )}
         </output>
       </div>
     </>
@@ -137,20 +174,50 @@ const PANEL =
   'flex flex-col gap-z3 border-b border-border bg-surface-2 px-gutter py-z3'
 const GRID = 'grid grid-cols-1 gap-z3 sm:grid-cols-3 lg:grid-cols-6'
 
+/** The date field, held in state so the amount's rate follows it. */
+function DateField({
+  id,
+  words,
+  value,
+  onChange,
+  name = 'date',
+  label,
+}: {
+  id: string
+  words: FormWords
+  value: string
+  onChange: (value: string) => void
+  name?: string
+  label?: string
+}) {
+  return (
+    <Input
+      id={id}
+      label={label ?? words.date}
+      name={name}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={words.dateHint}
+      required
+    />
+  )
+}
+
 export interface ExpenseValues {
   id: string | null
   date: string
   category: string
   description: string
   paidTo: string
-  tjs: string
-  rate: string
+  amount: string
+  currency: OfficeCurrencyCode
 }
 
 export function ExpenseForm({
   title,
   values,
   categories,
+  rates,
   words,
   extra,
   errors,
@@ -161,6 +228,7 @@ export function ExpenseForm({
   title: string
   values: ExpenseValues
   categories: readonly SelectOption[]
+  rates: readonly RateStep[]
   words: FormWords
   extra: { category: string; description: string; paidTo: string }
   errors: Record<string, string>
@@ -169,19 +237,18 @@ export function ExpenseForm({
   locale: string
 }) {
   const [state, action, pending] = useActionState(saveExpenseAction, INITIAL)
+  const [date, setDate] = useState(values.date)
   return (
     <form action={action} className={PANEL} aria-label={title}>
       <h2 className="text-md font-semibold text-ink">{title}</h2>
       <input type="hidden" name="id" value={values.id ?? ''} />
       <input type="hidden" name="back" value={back} />
       <div className={GRID}>
-        <Input
+        <DateField
           id="office-expense-date"
-          label={words.date}
-          name="date"
-          defaultValue={values.date}
-          placeholder={words.dateHint}
-          required
+          words={words}
+          value={date}
+          onChange={setDate}
         />
         <Select
           id="office-expense-category"
@@ -208,11 +275,13 @@ export function ExpenseForm({
         />
       </div>
       <div className={GRID}>
-        <MoneyFields
+        <AmountFields
           idPrefix="office-expense"
           words={words}
-          tjs={values.tjs}
-          rate={values.rate}
+          rates={rates}
+          date={date}
+          amount={values.amount}
+          currency={values.currency}
           locale={locale}
         />
         <Actions words={words} pending={pending} cancelHref={cancelHref} />
@@ -222,19 +291,13 @@ export function ExpenseForm({
   )
 }
 
-export interface PaymentValues {
-  id: string | null
-  date: string
-  staffId: string
-  note: string
-  tjs: string
-  rate: string
-}
-
-export function PaymentForm({
+/** A cash advance (brief §6 R5). New only: a wrong one is deleted (R9). */
+export function AdvanceForm({
   title,
-  values,
+  today,
   people,
+  staffId,
+  rates,
   words,
   extra,
   errors,
@@ -243,8 +306,10 @@ export function PaymentForm({
   locale,
 }: {
   title: string
-  values: PaymentValues
+  today: string
   people: readonly SelectOption[]
+  staffId: string
+  rates: readonly RateStep[]
   words: FormWords
   extra: { person: string; note: string }
   errors: Record<string, string>
@@ -252,43 +317,42 @@ export function PaymentForm({
   cancelHref: string
   locale: string
 }) {
-  const [state, action, pending] = useActionState(savePaymentAction, INITIAL)
+  const [state, action, pending] = useActionState(saveAdvanceAction, INITIAL)
+  const [date, setDate] = useState(today)
   return (
     <form action={action} className={PANEL} aria-label={title}>
       <h2 className="text-md font-semibold text-ink">{title}</h2>
-      <input type="hidden" name="id" value={values.id ?? ''} />
       <input type="hidden" name="back" value={back} />
       <div className={GRID}>
         <Select
-          id="office-payment-person"
+          id="office-advance-person"
           label={extra.person}
           name="staffId"
-          defaultValue={values.staffId}
+          defaultValue={staffId}
           options={[{ value: '', label: '—' }, ...people]}
           required
         />
-        <Input
-          id="office-payment-date"
-          label={words.date}
-          name="date"
-          defaultValue={values.date}
-          placeholder={words.dateHint}
-          required
+        <DateField
+          id="office-advance-date"
+          words={words}
+          value={date}
+          onChange={setDate}
         />
         <Input
-          id="office-payment-note"
+          id="office-advance-note"
           label={extra.note}
           name="note"
-          defaultValue={values.note}
           maxLength={500}
         />
       </div>
       <div className={GRID}>
-        <MoneyFields
-          idPrefix="office-payment"
+        <AmountFields
+          idPrefix="office-advance"
           words={words}
-          tjs={values.tjs}
-          rate={values.rate}
+          rates={rates}
+          date={date}
+          amount=""
+          currency="TJS"
           locale={locale}
         />
         <Actions words={words} pending={pending} cancelHref={cancelHref} />
@@ -298,7 +362,85 @@ export function PaymentForm({
   )
 }
 
-export function StaffForm({
+/**
+ * Record payment, opened on a Pay row (brief §6 R4, R6): the payment is FOR
+ * the row's month whatever its date. Prefilled with the remaining amount.
+ */
+export function PaymentForm({
+  title,
+  staffId,
+  payMonth,
+  today,
+  remaining,
+  rates,
+  words,
+  extra,
+  errors,
+  back,
+  cancelHref,
+  locale,
+}: {
+  title: string
+  staffId: string
+  payMonth: string
+  today: string
+  remaining: string
+  rates: readonly RateStep[]
+  words: FormWords
+  extra: { note: string }
+  errors: Record<string, string>
+  back: string
+  cancelHref: string
+  locale: string
+}) {
+  const [state, action, pending] = useActionState(savePaymentAction, INITIAL)
+  const [date, setDate] = useState(today)
+  return (
+    <form action={action} className={PANEL} aria-label={title}>
+      <h2 className="text-md font-semibold text-ink">{title}</h2>
+      <input type="hidden" name="back" value={back} />
+      <input type="hidden" name="staffId" value={staffId} />
+      <input type="hidden" name="payMonth" value={payMonth} />
+      <div className={GRID}>
+        <DateField
+          id="office-payment-date"
+          words={words}
+          value={date}
+          onChange={setDate}
+        />
+        <Input
+          id="office-payment-note"
+          label={extra.note}
+          name="note"
+          maxLength={500}
+        />
+      </div>
+      <div className={GRID}>
+        <AmountFields
+          idPrefix="office-payment"
+          words={words}
+          rates={rates}
+          date={date}
+          amount={remaining}
+          currency="TJS"
+          locale={locale}
+        />
+        <Actions words={words} pending={pending} cancelHref={cancelHref} />
+      </div>
+      <ErrorLine state={state} errors={errors} />
+    </form>
+  )
+}
+
+export interface EmployeeValues {
+  id: string | null
+  name: string
+  team: string
+  salary: string
+  startDate: string
+}
+
+export function EmployeeForm({
   title,
   values,
   teams,
@@ -309,15 +451,21 @@ export function StaffForm({
   cancelHref,
 }: {
   title: string
-  values: { id: string | null; name: string; team: string }
+  values: EmployeeValues
   teams: readonly SelectOption[]
   words: FormWords
-  extra: { name: string; team: string }
+  extra: {
+    name: string
+    team: string
+    salary: string
+    salaryHint: string
+    startDate: string
+  }
   errors: Record<string, string>
   back: string
   cancelHref: string
 }) {
-  const [state, action, pending] = useActionState(saveStaffAction, INITIAL)
+  const [state, action, pending] = useActionState(saveEmployeeAction, INITIAL)
   return (
     <form action={action} className={PANEL} aria-label={title}>
       <h2 className="text-md font-semibold text-ink">{title}</h2>
@@ -325,7 +473,7 @@ export function StaffForm({
       <input type="hidden" name="back" value={back} />
       <div className={GRID}>
         <Input
-          id="office-staff-name"
+          id="office-employee-name"
           label={extra.name}
           name="name"
           defaultValue={values.name}
@@ -333,11 +481,28 @@ export function StaffForm({
           required
         />
         <Select
-          id="office-staff-team"
+          id="office-employee-team"
           label={extra.team}
           name="team"
           defaultValue={values.team}
           options={teams}
+          required
+        />
+        <Input
+          id="office-employee-salary"
+          label={extra.salary}
+          name="salary"
+          inputMode="decimal"
+          defaultValue={values.salary}
+          hint={values.id === null ? undefined : extra.salaryHint}
+          required
+        />
+        <Input
+          id="office-employee-start"
+          label={extra.startDate}
+          name="startDate"
+          defaultValue={values.startDate}
+          placeholder={words.dateHint}
           required
         />
         <Actions words={words} pending={pending} cancelHref={cancelHref} />
@@ -346,6 +511,12 @@ export function StaffForm({
     </form>
   )
 }
+
+const DELETES = {
+  expense: deleteExpenseAction,
+  advance: deleteAdvanceAction,
+  payment: deletePaymentAction,
+} as const
 
 /** Delete, asked once (§6.12). Soft: the row leaves every list and total. */
 export function DeleteRow({
@@ -356,17 +527,14 @@ export function DeleteRow({
   confirm,
   errors,
 }: {
-  kind: 'expense' | 'payment'
+  kind: keyof typeof DELETES
   id: string
   back: string
   label: string
   confirm: string
   errors: Record<string, string>
 }) {
-  const [state, action, pending] = useActionState(
-    kind === 'expense' ? deleteExpenseAction : deletePaymentAction,
-    INITIAL,
-  )
+  const [state, action, pending] = useActionState(DELETES[kind], INITIAL)
   return (
     <form
       action={action}
@@ -389,7 +557,7 @@ export function DeleteRow({
   )
 }
 
-/** Active on or off. Nobody is deleted from the staff list (§6.12). */
+/** Active on or off. Nobody is deleted (§6.12, brief §6 R3). */
 export function ActiveToggle({
   id,
   active,
@@ -401,7 +569,7 @@ export function ActiveToggle({
   back: string
   label: string
 }) {
-  const [, action, pending] = useActionState(setStaffActiveAction, INITIAL)
+  const [, action, pending] = useActionState(setEmployeeActiveAction, INITIAL)
   return (
     <form action={action} className="inline-flex">
       <input type="hidden" name="id" value={id} />
@@ -410,6 +578,70 @@ export function ActiveToggle({
       <Button type="submit" variant="ghost" size="compact" disabled={pending}>
         {label}
       </Button>
+    </form>
+  )
+}
+
+/** Settings → Dushanbe office: a new rate from a date on (brief §6 R1). */
+export function RateForm({
+  today,
+  words,
+  labels,
+  errors,
+}: {
+  today: string
+  words: FormWords
+  labels: { effectiveFrom: string; rate: string }
+  errors: Record<string, string>
+}) {
+  const [state, action, pending] = useActionState(setRateAction, INITIAL)
+  return (
+    <form action={action} className="flex flex-wrap items-end gap-z3">
+      <Input
+        id="office-rate-from"
+        label={labels.effectiveFrom}
+        name="effectiveFrom"
+        defaultValue={today}
+        placeholder={words.dateHint}
+        required
+      />
+      <Input
+        id="office-rate-value"
+        label={labels.rate}
+        name="rate"
+        inputMode="decimal"
+        required
+      />
+      <Button type="submit" variant="primary" disabled={pending}>
+        {words.save}
+      </Button>
+      <ErrorLine state={state} errors={errors} />
+    </form>
+  )
+}
+
+/** Settings → Dushanbe office: a team (addendum 2, brief §6 R10). */
+export function TeamForm({
+  labels,
+  errors,
+}: {
+  labels: { name: string; add: string }
+  errors: Record<string, string>
+}) {
+  const [state, action, pending] = useActionState(addTeamAction, INITIAL)
+  return (
+    <form action={action} className="flex flex-wrap items-end gap-z3">
+      <Input
+        id="office-team-name"
+        label={labels.name}
+        name="name"
+        maxLength={100}
+        required
+      />
+      <Button type="submit" variant="secondary" disabled={pending}>
+        {labels.add}
+      </Button>
+      <ErrorLine state={state} errors={errors} />
     </form>
   )
 }

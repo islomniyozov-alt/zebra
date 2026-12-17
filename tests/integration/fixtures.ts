@@ -922,9 +922,10 @@ export async function seedOrganization(
     }),
   )
 
-  // THE DUSHANBE OFFICE (migration 79, TMS §6.12): one expense, one person and
-  // one payment to them, so the three new tables are proved to hide something
-  // rather than proved to hide nothing.
+  // THE DUSHANBE OFFICE (migrations 79 and 81, TMS §6.12): an expense, an
+  // employee with a salary step, an advance and a payment to them, a rate and
+  // an added team — so every office table is proved to hide something rather
+  // than proved to hide nothing.
   record(
     'officeExpense',
     await db.officeExpense.create({
@@ -934,6 +935,8 @@ export async function seedOrganization(
         category: 'RENT',
         description: `Office rent ${tag}`,
         paidTo: 'Landlord',
+        currency: 'TJS',
+        amountMinor: 1_094_000,
         amountTjsDirams: 1_094_000,
         rateTjsPerUsd4: 109_400,
         amountUsdCents: 100_000,
@@ -944,7 +947,56 @@ export async function seedOrganization(
   const officeStaff = record(
     'officeStaff',
     await db.officeStaff.create({
-      data: { organizationId, name: `Updater ${tag}`, team: 'UPDATER' },
+      data: {
+        organizationId,
+        name: `Updater ${tag}`,
+        teamKey: 'UPDATER',
+        startDate: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    }),
+  )
+  record(
+    'officeSalary',
+    await db.officeSalary.create({
+      data: {
+        organizationId,
+        staffId: officeStaff.id,
+        fromMonth: new Date('2026-12-01T00:00:00.000Z'),
+        amountTjsDirams: 600_000,
+      },
+    }),
+  )
+  record(
+    'officeAdvance',
+    await db.officeAdvance.create({
+      data: {
+        organizationId,
+        staffId: officeStaff.id,
+        date: new Date('2026-12-03T00:00:00.000Z'),
+        currency: 'USD',
+        amountMinor: 10_000,
+        rateTjsPerUsd4: 109_400,
+        amountTjsDirams: 109_400,
+        amountUsdCents: 10_000,
+        enteredByUserId: user.id,
+      },
+    }),
+  )
+  record(
+    'officeRate',
+    await db.officeRate.create({
+      data: {
+        organizationId,
+        effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+        rateTjsPerUsd4: 109_400,
+        setByUserId: user.id,
+      },
+    }),
+  )
+  record(
+    'officeCustomTeam',
+    await db.officeCustomTeam.create({
+      data: { organizationId, name: `Drivers' desk ${tag}` },
     }),
   )
   record(
@@ -954,6 +1006,9 @@ export async function seedOrganization(
         organizationId,
         staffId: officeStaff.id,
         date: new Date('2026-12-05T00:00:00.000Z'),
+        payMonth: new Date('2026-12-01T00:00:00.000Z'),
+        currency: 'TJS',
+        amountMinor: 547_000,
         amountTjsDirams: 547_000,
         rateTjsPerUsd4: 109_400,
         amountUsdCents: 50_000,

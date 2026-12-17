@@ -8,14 +8,14 @@ import { dateRange } from '@/lib/date-range'
 import {
   lastTwelveMonths,
   OFFICE_CATEGORIES,
-  OFFICE_TEAMS,
   officeSummary,
   officeToday,
+  readOfficeEmployees,
   readOfficeExpenses,
-  readOfficePayments,
+  readOfficeRates,
   summaryRange,
+  type MaybeTotals,
   type SummaryLine,
-  type Totals,
 } from '@/lib/office'
 import { formatMinor } from '@/lib/office-money'
 import { cx } from '@/lib/cx'
@@ -28,14 +28,16 @@ import { rangeLabels } from '../../_grid/date-range-labels'
 import { hrefWith, param, searchOf } from '../office-page'
 
 // ---------------------------------------------------------------------------
-// DUSHANBE OFFICE → SUMMARY (TMS §6.12; DUSHANBE-OFFICE-BRIEF.md D12).
+// DUSHANBE OFFICE → SUMMARY (TMS §6.12; DUSHANBE-OFFICE-BRIEF.md §6 R7).
 //
 // One line per calendar month in the range, a month with nothing in it as a
-// line of zeros. Three tables, because §7.1.7 caps a table at nine columns:
-// the month's totals (TJS, USD, expenses, staff), then the expense categories,
-// then the staff teams. The split columns read USD, or TJS with `?cur=tjs`.
-// Every figure is a sum of STORED amounts — no rate is read (D2) — over the
-// rows `expenseList` and `paymentList` select for the range.
+// line of zeros. Two tables, because §7.1.7 caps a table at nine columns:
+// Salaries owed, Advances, Salary paid, Expenses and Total office cost (owed
+// + expenses); then the eight expense categories. One currency on screen —
+// TJS by default, USD with `?cur=usd`; the CSV carries both. Owed, advances
+// and paid are the employees' own month lines (the Pay view's figures);
+// expenses come through `expenseList`. Owed salary in USD with no rate in
+// force is shown as "—", not as zero.
 // ---------------------------------------------------------------------------
 
 const PATH = '/office/summary'
@@ -51,16 +53,21 @@ export default async function OfficeSummaryPage({
   const { t, locale } = await getLocaleContext()
   const mayExport = await currentUserCan('export', 'office')
 
-  const data = await withCurrentOrg('read', 'office', async (tx) => {
-    const expenses = await readOfficeExpenses(tx)
-    const payments = await readOfficePayments(tx)
-    return { expenses, payments }
-  })
+  const data = await withCurrentOrg('read', 'office', async (tx) => ({
+    expenses: await readOfficeExpenses(tx),
+    employees: await readOfficeEmployees(tx),
+    rates: await readOfficeRates(tx),
+  }))
 
   const today = officeToday(new Date())
   const range = summaryRange(raw, today)
-  const summary = officeSummary(data.expenses, data.payments, range)
-  const currency = param(raw.cur) === 'tjs' ? 'tjs' : 'usd'
+  const summary = officeSummary(
+    data.expenses,
+    data.employees,
+    data.rates,
+    range,
+  )
+  const currency = param(raw.cur) === 'usd' ? 'usd' : 'tjs'
   const search = searchOf(raw)
   const twelve = lastTwelveMonths(today)
   const onTwelve =
@@ -70,8 +77,14 @@ export default async function OfficeSummaryPage({
   const figure = (value: number) => (
     <span className="font-mono tabular-nums">{formatMinor(value, locale)}</span>
   )
-  const split = (totals: Totals) =>
-    figure(currency === 'tjs' ? totals.tjs : totals.usd)
+  const split = (totals: MaybeTotals) =>
+    currency === 'tjs' ? (
+      figure(totals.tjs)
+    ) : totals.usd === null ? (
+      <span className="text-ink-3">—</span>
+    ) : (
+      figure(totals.usd)
+    )
   const unit = currency === 'tjs' ? t('office.col.tjs') : t('office.col.usd')
 
   const month: Column<SummaryLine> = {
@@ -84,36 +97,24 @@ export default async function OfficeSummaryPage({
     ),
   }
 
+  const column = (
+    key: 'owed' | 'advances' | 'paid' | 'expenses' | 'total',
+    header: string,
+  ): Column<SummaryLine> => ({
+    key,
+    header: `${header}, ${unit}`,
+    align: 'end',
+    render: (row) => split(row[key]),
+    foot: () => split(summary.total[key]),
+  })
+
   const totalsColumns: Column<SummaryLine>[] = [
     month,
-    {
-      key: 'totalTjs',
-      header: t('office.summary.totalTjs'),
-      align: 'end',
-      render: (row) => figure(row.total.tjs),
-      foot: () => figure(summary.total.total.tjs),
-    },
-    {
-      key: 'totalUsd',
-      header: t('office.summary.totalUsd'),
-      align: 'end',
-      render: (row) => figure(row.total.usd),
-      foot: () => figure(summary.total.total.usd),
-    },
-    {
-      key: 'expenses',
-      header: `${t('office.summary.expenses')}, ${unit}`,
-      align: 'end',
-      render: (row) => split(row.expenses),
-      foot: () => split(summary.total.expenses),
-    },
-    {
-      key: 'staff',
-      header: `${t('office.summary.staff')}, ${unit}`,
-      align: 'end',
-      render: (row) => split(row.staff),
-      foot: () => split(summary.total.staff),
-    },
+    column('owed', t('office.summary.owed')),
+    column('advances', t('office.summary.advances')),
+    column('paid', t('office.summary.paid')),
+    column('expenses', t('office.summary.expenses')),
+    column('total', t('office.summary.total')),
   ]
 
   const categoryColumns: Column<SummaryLine>[] = [
@@ -125,19 +126,6 @@ export default async function OfficeSummaryPage({
         align: 'end',
         render: (row) => split(row.byCategory[category]),
         foot: () => split(summary.total.byCategory[category]),
-      }),
-    ),
-  ]
-
-  const teamColumns: Column<SummaryLine>[] = [
-    month,
-    ...OFFICE_TEAMS.map(
-      (team): Column<SummaryLine> => ({
-        key: team,
-        header: t(`office.team.${team}` as MessageKey),
-        align: 'end',
-        render: (row) => split(row.byTeam[team]),
-        foot: () => split(summary.total.byTeam[team]),
       }),
     ),
   ]
@@ -160,7 +148,7 @@ export default async function OfficeSummaryPage({
   )
 
   const currencyHref = (value: 'usd' | 'tjs') =>
-    hrefWith(PATH, search, { cur: value === 'usd' ? null : value })
+    hrefWith(PATH, search, { cur: value === 'tjs' ? null : value })
   const chip = (on: boolean) =>
     // The filter chip's own look (FilterBar), lit and idle.
     cx(
@@ -204,19 +192,18 @@ export default async function OfficeSummaryPage({
         </div>
         <div className="flex items-center gap-z2">
           <span className="text-xs text-ink-2">
-            {t('office.summary.splitIn')}
+            {t('office.summary.shownIn')}
           </span>
-          <Link href={currencyHref('usd')} className={chip(currency === 'usd')}>
-            {t('office.col.usd')}
-          </Link>
           <Link href={currencyHref('tjs')} className={chip(currency === 'tjs')}>
             {t('office.col.tjs')}
+          </Link>
+          <Link href={currencyHref('usd')} className={chip(currency === 'usd')}>
+            {t('office.col.usd')}
           </Link>
         </div>
       </div>
       {table(t('office.summary.title'), totalsColumns)}
       {table(t('office.summary.byCategory'), categoryColumns)}
-      {table(t('office.summary.byTeam'), teamColumns)}
     </>
   )
 }

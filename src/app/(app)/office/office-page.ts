@@ -13,10 +13,12 @@ export function formWords(t: T): FormWords {
     cancel: t('office.cancel'),
     date: t('office.field.date'),
     dateHint: t('office.field.dateHint'),
-    tjs: t('office.field.tjs'),
-    rate: t('office.field.rate'),
-    rateHint: t('office.field.rateHint'),
-    usd: t('office.field.usd'),
+    amount: t('office.field.amount'),
+    currency: t('office.field.currency'),
+    rateOn: t('office.field.rateOn'),
+    noRate: t('office.error.noRate'),
+    tjs: t('office.col.tjs'),
+    usd: t('office.col.usd'),
   }
 }
 
@@ -31,10 +33,14 @@ const ERRORS: readonly OfficeFormError[] = [
   'dateInvalid',
   'categoryInvalid',
   'descriptionRequired',
+  'currencyInvalid',
+  'noRate',
   'staffRequired',
   'staffInactive',
+  'monthInvalid',
   'nameRequired',
   'teamInvalid',
+  'teamExists',
   'notFound',
 ]
 
@@ -69,6 +75,11 @@ export function hrefWith(
   }
   const query = next.toString()
   return query === '' ? path : `${path}?${query}`
+}
+
+/** A team code in words. */
+export function teamLabel(t: T): (code: string) => string {
+  return (code) => t(`office.team.${code}` as MessageKey)
 }
 
 const one = (value: RawParams[string]): string | null =>

@@ -42,7 +42,11 @@ describe('the owner’s sidebar', () => {
       ['Maintenance', ['Work Orders']],
       ['HR Management', ['Drivers', 'Users']],
       // §6.12, v11.68 — after HR, before Admin.
-      ['Dushanbe office', ['Expenses', 'Staff pay', 'Summary']],
+      // Reworked in v11.72 (brief §6).
+      [
+        'Dushanbe office',
+        ['Expenses', 'Employees', 'Advances', 'Pay', 'Summary'],
+      ],
       ['Admin', ['Authorities', 'Settings', 'Audit']],
     ])
   })
@@ -81,7 +85,9 @@ describe('the owner’s sidebar', () => {
         '/receivables/factoring',
         // The Dushanbe office (§6.12, v11.68).
         '/office/expenses',
-        '/office/staff',
+        '/office/employees',
+        '/office/advances',
+        '/office/pay',
         '/office/summary',
       ]),
     )

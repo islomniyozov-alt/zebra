@@ -771,7 +771,9 @@ export const NAVIGATION: readonly NavGroup[] = [
     labelKey: 'nav.group.office',
     items: [
       item('officeExpenses', '/office/expenses', 'office'),
-      item('officeStaff', '/office/staff', 'office'),
+      item('officeEmployees', '/office/employees', 'office'),
+      item('officeAdvances', '/office/advances', 'office'),
+      item('officePay', '/office/pay', 'office'),
       item('officeSummary', '/office/summary', 'office'),
     ],
   },

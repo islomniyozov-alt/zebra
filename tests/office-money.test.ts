@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { minorAtRateToCents } from '@/lib/money'
+import { centsAtRateToMinor, minorAtRateToCents } from '@/lib/money'
 import {
   csvMinor,
   formatRate,
@@ -8,6 +8,8 @@ import {
   parseTjs,
   rateToInput,
   tjsToInput,
+  officeAmounts,
+  rateInForce,
 } from '@/lib/office-money'
 
 // ---------------------------------------------------------------------------
@@ -108,5 +110,70 @@ describe('back to the form and out to a file', () => {
   it('shows a rate with two to four decimals', () => {
     expect(formatRate(109_400, 'en-US')).toBe('10.94')
     expect(formatRate(109_425, 'en-US')).toBe('10.9425')
+  })
+})
+
+// ── THE REWORK: ONE AMOUNT, ITS CURRENCY, THE RATE IN FORCE (brief §6) ──────
+
+describe('the stored figures of an entry (R2)', () => {
+  it('a TJS entry keeps its dirams and converts to cents', () => {
+    expect(officeAmounts('TJS', 1_094_000, 109_400)).toEqual({
+      currency: 'TJS',
+      amountMinor: 1_094_000,
+      rateTjsPerUsd4: 109_400,
+      amountTjsDirams: 1_094_000,
+      amountUsdCents: 100_000,
+    })
+  })
+
+  it('a USD entry keeps its cents and converts to dirams, half-up', () => {
+    expect(officeAmounts('USD', 10_000, 109_400)).toEqual({
+      currency: 'USD',
+      amountMinor: 10_000,
+      rateTjsPerUsd4: 109_400,
+      amountTjsDirams: 109_400,
+      amountUsdCents: 10_000,
+    })
+    // 1 cent at 10.9425 = 10.9425 dirams → 11; at 10.9449 → 11; 0.5 rounds up.
+    expect(centsAtRateToMinor(1, 109_425)).toBe(11)
+    expect(centsAtRateToMinor(1, 105_000)).toBe(11)
+    expect(centsAtRateToMinor(1, 104_999)).toBe(10)
+    expect(centsAtRateToMinor(-1, 105_000)).toBe(-11)
+  })
+
+  it('refuses a rate that is not above zero', () => {
+    expect(() => centsAtRateToMinor(100, 0)).toThrow(RangeError)
+    expect(() => officeAmounts('USD', 100, -1)).toThrow(RangeError)
+  })
+})
+
+describe('the rate in force on a date (R1)', () => {
+  const steps = [
+    {
+      effectiveFrom: '2026-01-01',
+      rateTjsPerUsd4: 109_000,
+      createdAt: new Date('2026-01-01'),
+    },
+    {
+      effectiveFrom: '2026-12-01',
+      rateTjsPerUsd4: 109_400,
+      createdAt: new Date('2026-12-01T08:00:00Z'),
+    },
+    {
+      effectiveFrom: '2026-12-01',
+      rateTjsPerUsd4: 109_500,
+      createdAt: new Date('2026-12-01T09:00:00Z'),
+    },
+  ]
+
+  it('is the latest step on or before the date, the newest entered on a tie', () => {
+    expect(rateInForce(steps, '2026-11-30')).toBe(109_000)
+    expect(rateInForce(steps, '2026-12-01')).toBe(109_500)
+    expect(rateInForce(steps, '2027-03-01')).toBe(109_500)
+  })
+
+  it('is null before every step — the entry is refused, not saved at another rate', () => {
+    expect(rateInForce(steps, '2025-12-31')).toBeNull()
+    expect(rateInForce([], '2026-12-17')).toBeNull()
   })
 })

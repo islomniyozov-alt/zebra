@@ -204,6 +204,26 @@ export function minorAtRateToCents(minor: number, rate4: number): number {
   return negative ? -rounded : rounded
 }
 
+/**
+ * CENTS AT A RATE, BACK TO THE OTHER CURRENCY'S MINOR UNIT: cents × rate4 ÷
+ * 10,000, half-up absolute — the inverse direction of `minorAtRateToCents`
+ * (DUSHANBE-OFFICE-BRIEF.md §6 R2: a USD entry stores its somoni figure).
+ * Integer-exact through the remainder; throws on a rate that is not above zero.
+ */
+export function centsAtRateToMinor(cents: number, rate4: number): number {
+  if (!Number.isSafeInteger(rate4) || rate4 <= 0) {
+    throw new RangeError(`Not a rate: ${String(rate4)}`)
+  }
+  const negative = cents < 0
+  const product = Math.abs(cents) * rate4
+  if (!Number.isSafeInteger(2 * product + 10_000)) {
+    throw new RangeError(`Amount too large to convert: ${String(cents)}`)
+  }
+  const numerator = 2 * product + 10_000
+  const rounded = (numerator - (numerator % 20_000)) / 20_000
+  return negative ? -rounded : rounded
+}
+
 /** Basis points as a plain percentage string. No symbol. Trailing zeros cut. */
 export function bpsToInput(bps: number): string {
   const whole = Math.trunc(bps / 100)

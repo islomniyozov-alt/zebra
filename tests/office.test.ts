@@ -1,32 +1,45 @@
 import { describe, expect, it } from 'vitest'
 import {
+  advanceList,
+  advancesOf,
+  employeeMonth,
   expenseList,
   expensesCsv,
   lastTwelveMonths,
   monthsIn,
-  newestRate,
+  OFFICE_TEAMS,
   officeSummary,
+  officeTeamKey,
   officeToday,
+  parseAdvanceForm,
+  parseEmployeeForm,
   parseExpenseForm,
   parsePaymentForm,
-  parseStaffForm,
-  paymentList,
-  paymentsCsv,
+  parseRateForm,
   summaryCsv,
   summaryRange,
+  teamChoices,
+  teamName,
   totalsOf,
+  type OfficeAdvanceRow,
+  type OfficeEmployee,
   type OfficeExpenseRow,
   type OfficePaymentRow,
 } from '@/lib/office'
+import { onPayView, payTotals } from '@/lib/office-pay'
 import { officeReturnPath } from '@/lib/office-return'
+import type { RateStep } from '@/lib/office-money'
 
 // ---------------------------------------------------------------------------
-// THE DUSHANBE OFFICE'S LISTS, SUMMARY AND FORMS (TMS §6.12), as values.
+// THE DUSHANBE OFFICE'S LISTS, PAY, SUMMARY AND FORMS (TMS §6.12;
+// DUSHANBE-OFFICE-BRIEF.md §6), as values.
 // ---------------------------------------------------------------------------
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 
 let seq = 0
+const at = () => new Date(Date.UTC(2026, 11, 17, 0, 0, ++seq))
+
 const expense = (
   date: string,
   category: OfficeExpenseRow['category'],
@@ -39,35 +52,175 @@ const expense = (
   category,
   description: `Expense ${seq}`,
   paidTo: null,
+  currency: 'TJS',
+  amountMinor: tjs,
   amountTjsDirams: tjs,
   rateTjsPerUsd4: 109_400,
   amountUsdCents: usd,
   enteredByName: 'Office',
-  createdAt: new Date(`2026-12-17T0${seq % 10}:00:00.000Z`),
+  createdAt: at(),
   ...extra,
 })
 
-const payment = (
-  date: string,
+const advance = (
   staffId: string,
-  team: OfficePaymentRow['team'],
+  date: string,
   tjs: number,
   usd: number,
-  extra: Partial<OfficePaymentRow> = {},
-): OfficePaymentRow => ({
-  id: `p${++seq}`,
+  extra: Partial<OfficeAdvanceRow> = {},
+): OfficeAdvanceRow => ({
+  id: `a${++seq}`,
   date: day(date),
   staffId,
-  staffName: `Person ${staffId}`,
-  team,
+  staffName: `Employee ${staffId}`,
+  teamKey: 'DISPATCH',
+  currency: 'TJS',
+  amountMinor: tjs,
   amountTjsDirams: tjs,
   rateTjsPerUsd4: 109_400,
   amountUsdCents: usd,
   note: null,
   enteredByName: 'Office',
-  createdAt: new Date(`2026-12-17T0${seq % 10}:00:00.000Z`),
+  createdAt: at(),
   ...extra,
 })
+
+const payment = (
+  staffId: string,
+  payMonth: string,
+  date: string,
+  tjs: number,
+  usd: number,
+): OfficePaymentRow => ({
+  id: `p${++seq}`,
+  date: day(date),
+  payMonth: day(`${payMonth}-01`),
+  staffId,
+  currency: 'TJS',
+  amountMinor: tjs,
+  amountTjsDirams: tjs,
+  rateTjsPerUsd4: 109_400,
+  amountUsdCents: usd,
+  note: null,
+  enteredByName: 'Office',
+  createdAt: at(),
+})
+
+const employee = (
+  id: string,
+  extra: Partial<OfficeEmployee> = {},
+): OfficeEmployee => ({
+  id,
+  name: `Employee ${id}`,
+  teamKey: 'DISPATCH',
+  active: true,
+  startDate: '2026-10-01',
+  salaries: [{ fromMonth: '2026-10', amountTjsDirams: 500_000 }],
+  advances: [],
+  payments: [],
+  ...extra,
+})
+
+// ── THE MONTH'S ARITHMETIC (R5) ─────────────────────────────────────────────
+
+describe('a month of pay: salary − advances − carry-over', () => {
+  it('nets an advance against its own month, and pays down to Settled', () => {
+    const aziz = employee('s1', {
+      advances: [advance('s1', '2026-10-10', 100_000, 9_141)],
+      payments: [payment('s1', '2026-10', '2026-10-31', 400_000, 36_563)],
+    })
+    const october = employeeMonth(aziz, '2026-10')
+    expect(october).toMatchObject({
+      salary: 500_000,
+      advances: 100_000,
+      carryIn: 0,
+      net: 400_000,
+      paid: 400_000,
+      remaining: 0,
+      carryOut: 0,
+      settled: true,
+      balance: 0,
+    })
+  })
+
+  it('carries what advances exceed of the salary into the next month, and nothing more', () => {
+    const aziz = employee('s1', {
+      advances: [advance('s1', '2026-10-05', 700_000, 63_985)],
+    })
+    const october = employeeMonth(aziz, '2026-10')
+    expect(october).toMatchObject({
+      net: 0,
+      remaining: 0,
+      carryOut: 200_000,
+      settled: true,
+    })
+    const november = employeeMonth(aziz, '2026-11')
+    expect(november).toMatchObject({
+      salary: 500_000,
+      carryIn: 200_000,
+      net: 300_000,
+      remaining: 300_000,
+      carryOut: 0,
+      settled: false,
+    })
+    // December starts clean.
+    expect(employeeMonth(aziz, '2026-12').carryIn).toBe(0)
+  })
+
+  it('keeps an unpaid remainder in its own month, carried by the balance only', () => {
+    const aziz = employee('s1', {
+      payments: [payment('s1', '2026-10', '2026-10-31', 300_000, 27_422)],
+    })
+    expect(employeeMonth(aziz, '2026-10').remaining).toBe(200_000)
+    const november = employeeMonth(aziz, '2026-11')
+    expect(november.carryIn).toBe(0)
+    expect(november.net).toBe(500_000)
+    expect(november.balance).toBe(700_000)
+  })
+
+  it('pays a payment to the month it is FOR, not the month of its date', () => {
+    const aziz = employee('s1', {
+      payments: [payment('s1', '2026-10', '2026-11-03', 500_000, 45_704)],
+    })
+    expect(employeeMonth(aziz, '2026-10').paid).toBe(500_000)
+    expect(employeeMonth(aziz, '2026-11').paid).toBe(0)
+  })
+
+  it('owes nothing before the start month, and the salary in force after', () => {
+    const aziz = employee('s1', {
+      startDate: '2026-11-15',
+      salaries: [
+        { fromMonth: '2026-11', amountTjsDirams: 500_000 },
+        { fromMonth: '2027-01', amountTjsDirams: 600_000 },
+      ],
+    })
+    expect(employeeMonth(aziz, '2026-10').salary).toBe(0)
+    expect(employeeMonth(aziz, '2026-12').salary).toBe(500_000)
+    expect(employeeMonth(aziz, '2027-02').salary).toBe(600_000)
+  })
+
+  it('puts an inactive employee on Pay only with something in the month', () => {
+    const gone = employee('s9', { active: false })
+    expect(onPayView(false, employeeMonth(gone, '2026-10'))).toBe(true)
+    expect(
+      onPayView(
+        false,
+        employeeMonth(
+          employee('s9', {
+            active: false,
+            salaries: [
+              { fromMonth: '2026-10', amountTjsDirams: 500_000 },
+              { fromMonth: '2026-11', amountTjsDirams: 0 },
+            ],
+          }),
+          '2026-11',
+        ),
+      ),
+    ).toBe(false)
+  })
+})
+
+// ── THE LISTS ───────────────────────────────────────────────────────────────
 
 const EXPENSES = [
   expense('2026-10-03', 'RENT', 1_094_000, 100_000, { paidTo: 'Landlord' }),
@@ -76,144 +229,122 @@ const EXPENSES = [
   expense('2026-12-01', 'RENT', 1_094_000, 100_000, {
     description: 'December rent',
   }),
-  // Outside every range below that ends in 2026.
   expense('2025-12-31', 'OTHER', 10_000, 914),
 ]
 
-const PAYMENTS = [
-  payment('2026-10-31', 's1', 'DISPATCH', 547_000, 50_000),
-  payment('2026-11-30', 's1', 'DISPATCH', 547_000, 50_000),
-  payment('2026-11-30', 's2', 'UPDATER', 328_200, 30_000, {
-    note: 'November, half month',
+const EMPLOYEES: OfficeEmployee[] = [
+  employee('s1', {
+    advances: [
+      advance('s1', '2026-10-10', 100_000, 9_141),
+      advance('s1', '2026-11-12', 600_000, 54_845, { note: 'visa' }),
+    ],
+    payments: [
+      payment('s1', '2026-10', '2026-10-31', 400_000, 36_563),
+      payment('s1', '2026-12', '2026-12-30', 400_000, 36_563),
+    ],
   }),
-  payment('2026-12-15', 's3', 'ACCOUNTING', 437_600, 40_000),
+  employee('s2', {
+    name: 'Employee s2',
+    teamKey: 'UPDATER',
+    startDate: '2026-11-01',
+    salaries: [{ fromMonth: '2026-11', amountTjsDirams: 300_000 }],
+    payments: [payment('s2', '2026-11', '2026-12-02', 300_000, 27_422)],
+  }),
+]
+const RATES: RateStep[] = [
+  { effectiveFrom: '2026-01-01', rateTjsPerUsd4: 109_400, createdAt: at() },
 ]
 
-describe('the Expenses list: one predicate', () => {
-  it('filters by the range, inclusive of both days', () => {
-    const rows = expenseList(EXPENSES, { from: '2026-10-03', to: '2026-11-05' })
-    expect(rows.map((row) => row.date.toISOString().slice(0, 10))).toEqual([
-      '2026-11-05',
-      '2026-10-20',
-      '2026-10-03',
-    ])
-  })
-
-  it('reads `from` alone as that one day', () => {
-    expect(expenseList(EXPENSES, { from: '2026-10-20' })).toHaveLength(1)
-  })
-
-  it('filters by category, and ignores a category that is not one', () => {
-    expect(expenseList(EXPENSES, { category: 'RENT' })).toHaveLength(2)
-    expect(expenseList(EXPENSES, { category: 'NONSENSE' })).toHaveLength(5)
-  })
-
-  it('searches the description and the paid-to, any case', () => {
-    expect(expenseList(EXPENSES, { q: 'landlord' })).toHaveLength(1)
-    expect(expenseList(EXPENSES, { q: 'DECEMBER' })).toHaveLength(1)
-  })
-
-  it('is newest first by default', () => {
-    const rows = expenseList(EXPENSES, {})
-    expect(rows[0]!.date.toISOString().slice(0, 10)).toBe('2026-12-01')
-    expect(rows.at(-1)!.date.toISOString().slice(0, 10)).toBe('2025-12-31')
-  })
-})
-
-describe('the Staff pay list: one predicate', () => {
-  it('filters by team, by person and by range together', () => {
-    expect(paymentList(PAYMENTS, { team: 'DISPATCH' })).toHaveLength(2)
-    expect(paymentList(PAYMENTS, { staff: 's2' })).toHaveLength(1)
+describe('the Expenses and Advances lists: one predicate each', () => {
+  it('filters expenses by range, category and search', () => {
     expect(
-      paymentList(PAYMENTS, {
-        team: 'DISPATCH',
-        from: '2026-11-01',
-        to: '2026-11-30',
-      }),
+      expenseList(EXPENSES, { from: '2026-10-03', to: '2026-11-05' }),
+    ).toHaveLength(3)
+    expect(expenseList(EXPENSES, { category: 'RENT' })).toHaveLength(2)
+    expect(expenseList(EXPENSES, { q: 'landlord' })).toHaveLength(1)
+  })
+
+  it('filters advances by employee, range and note', () => {
+    const rows = advancesOf(EMPLOYEES)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.date.toISOString().slice(0, 10)).toBe('2026-11-12')
+    expect(advanceList(rows, { staff: 's1' })).toHaveLength(2)
+    expect(advanceList(rows, { staff: 's2' })).toHaveLength(0)
+    expect(advanceList(rows, { q: 'visa' })).toHaveLength(1)
+    expect(
+      advanceList(rows, { from: '2026-10-01', to: '2026-10-31' }),
     ).toHaveLength(1)
   })
-
-  it('searches the person and the note', () => {
-    expect(paymentList(PAYMENTS, { q: 'half month' })).toHaveLength(1)
-    expect(paymentList(PAYMENTS, { q: 'person s3' })).toHaveLength(1)
-  })
 })
 
-describe('the Summary agrees with the lists', () => {
+// ── THE SUMMARY AGREES WITH THE PAGES (R7) ──────────────────────────────────
+
+describe('the Summary agrees with Pay, Advances and Expenses', () => {
   const range = { from: '2026-10-01', to: '2026-12-31' }
-  const summary = officeSummary(EXPENSES, PAYMENTS, range)
-  const listed = {
-    expenses: totalsOf(expenseList(EXPENSES, range)),
-    staff: totalsOf(paymentList(PAYMENTS, range)),
+  const summary = officeSummary(EXPENSES, EMPLOYEES, RATES, range)
+
+  for (const month of ['2026-10', '2026-11', '2026-12']) {
+    it(`${month}: owed, advances and paid are the Pay view's column totals`, () => {
+      const rows = EMPLOYEES.map((one) => employeeMonth(one, month)).filter(
+        (line, index) => onPayView(EMPLOYEES[index]!.active, line),
+      )
+      const pay = payTotals(rows)
+      const line = summary.lines.find((row) => row.month === month)!
+      expect(pay.salary).toBeGreaterThan(0)
+      expect(line.owed.tjs).toBe(pay.salary)
+      expect(line.advances.tjs).toBe(pay.advances)
+      expect(line.paid.tjs).toBe(pay.paid)
+    })
   }
 
-  it('totals what the two lists total over the same range — both above zero', () => {
-    expect(listed.expenses.tjs).toBeGreaterThan(0)
-    expect(listed.staff.usd).toBeGreaterThan(0)
-    expect(summary.total.expenses).toEqual(listed.expenses)
-    expect(summary.total.staff).toEqual(listed.staff)
-    expect(summary.total.total).toEqual({
-      tjs: listed.expenses.tjs + listed.staff.tjs,
-      usd: listed.expenses.usd + listed.staff.usd,
-    })
+  it('advances total what the Advances list totals over the range — both above zero', () => {
+    const listed = totalsOf(advanceList(advancesOf(EMPLOYEES), range))
+    expect(listed.tjs).toBeGreaterThan(0)
+    expect(summary.total.advances).toEqual(listed)
   })
 
-  it('and the lines sum to the total, month by month', () => {
-    const sum = summary.lines.reduce(
-      (acc, line) => ({
-        tjs: acc.tjs + line.total.tjs,
-        usd: acc.usd + line.total.usd,
-      }),
-      { tjs: 0, usd: 0 },
-    )
-    expect(sum).toEqual(summary.total.total)
-    expect(sum.usd).toBeGreaterThan(0)
-  })
-
-  it('splits by category to the expense total, and by team to the staff total', () => {
+  it('expenses total what the Expenses list totals — both above zero', () => {
+    const listed = totalsOf(expenseList(EXPENSES, range))
+    expect(listed.usd).toBeGreaterThan(0)
+    expect(summary.total.expenses).toEqual(listed)
     const byCategory = Object.values(summary.total.byCategory).reduce(
-      (acc, totals) => acc + totals.usd,
+      (sum, totals) => sum + totals.tjs,
       0,
     )
-    const byTeam = Object.values(summary.total.byTeam).reduce(
-      (acc, totals) => acc + totals.tjs,
-      0,
+    expect(byCategory).toBe(listed.tjs)
+  })
+
+  it('total office cost is salaries owed + expenses', () => {
+    expect(summary.total.owed.tjs).toBeGreaterThan(0)
+    expect(summary.total.total.tjs).toBe(
+      summary.total.owed.tjs + summary.total.expenses.tjs,
     )
-    expect(byCategory).toBe(summary.total.expenses.usd)
-    expect(byTeam).toBe(summary.total.staff.tjs)
-    expect(summary.total.byCategory.RENT.usd).toBe(200_000)
-    expect(summary.total.byTeam.DISPATCH.usd).toBe(100_000)
+    expect(summary.total.total.usd).toBe(
+      summary.total.owed.usd! + summary.total.expenses.usd,
+    )
   })
 
-  it('puts each row in the month of its date', () => {
-    const november = summary.lines.find((line) => line.month === '2026-11')!
-    expect(november.expenses.usd).toBe(5_000)
-    expect(november.staff.usd).toBe(80_000)
+  it('the ledger balance is owed − advances − paid over the same months', () => {
+    const s1 = employeeMonth(EMPLOYEES[0]!, '2026-12')
+    expect(s1.balance).toBe(3 * 500_000 - 700_000 - 800_000)
   })
 
-  it('leaves out what falls outside the range', () => {
-    // The 2025-12-31 expense: in the list unfiltered, not in this Summary.
-    expect(summary.total.byCategory.OTHER.usd).toBe(0)
+  it('owed in USD is unknown, not zero, with no rate in force', () => {
+    const none = officeSummary(EXPENSES, EMPLOYEES, [], range)
+    expect(none.lines[0]!.owed.usd).toBeNull()
+    expect(none.total.total.usd).toBeNull()
   })
 
-  it('reads the STORED dollar figure, never the rate', () => {
-    const odd = [
-      expense('2026-10-10', 'EQUIPMENT', 10_000, 777, { rateTjsPerUsd4: 1 }),
-    ]
-    expect(officeSummary(odd, [], range).total.total.usd).toBe(777)
-  })
-
-  it('writes a line of zeros for a month with nothing in it', () => {
-    const quiet = officeSummary(EXPENSES, PAYMENTS, {
+  it('writes a line of zeros for a quiet month', () => {
+    const quiet = officeSummary(EXPENSES, EMPLOYEES, RATES, {
       from: '2026-08-01',
-      to: '2026-10-31',
+      to: '2026-09-30',
     })
     expect(quiet.lines.map((line) => line.month)).toEqual([
       '2026-08',
       '2026-09',
-      '2026-10',
     ])
-    expect(quiet.lines[0]!.total).toEqual({ tjs: 0, usd: 0 })
+    expect(quiet.total.total).toEqual({ tjs: 0, usd: 0 })
   })
 })
 
@@ -223,39 +354,63 @@ describe('the 12-month view', () => {
       from: '2026-01-01',
       to: '2026-12-31',
     })
-    expect(lastTwelveMonths('2026-03-02')).toEqual({
-      from: '2025-04-01',
-      to: '2026-03-31',
-    })
     expect(monthsIn(lastTwelveMonths('2026-03-02'))).toHaveLength(12)
-  })
-
-  it('is the Summary’s default, and a range in the URL replaces it', () => {
     expect(summaryRange({}, '2026-12-17')).toEqual(
       lastTwelveMonths('2026-12-17'),
     )
-    expect(
-      summaryRange({ from: '2026-11-01', to: '2026-11-30' }, '2026-12-17'),
-    ).toEqual({ from: '2026-11-01', to: '2026-11-30' })
   })
 
   it('counts from today in Dushanbe, five hours ahead of UTC', () => {
-    // 20:00 UTC on the 31st is 01:00 on the 1st in Dushanbe.
     expect(officeToday(new Date('2026-12-31T20:00:00.000Z'))).toBe('2027-01-01')
   })
 })
 
-describe('"the last rate used"', () => {
-  it('is the most recently ENTERED row’s, not the latest-dated one’s', () => {
-    expect(
-      newestRate([
-        { rateTjsPerUsd4: 109_400, createdAt: new Date('2026-12-01') },
-        { rateTjsPerUsd4: 110_000, createdAt: new Date('2026-12-10') },
-      ]),
-    ).toBe(110_000)
-    expect(newestRate([null, null])).toBeNull()
+// ── TEAMS (R10) ─────────────────────────────────────────────────────────────
+
+describe('teams: seven built in, more added in Settings', () => {
+  const label = (code: string) => code.toLowerCase()
+  const added = [
+    { id: 'ct1', name: 'Translators' },
+    { id: 'ct2', name: 'Billing desk' },
+  ]
+
+  it('are the owner’s seven, in the owner’s order', () => {
+    expect(OFFICE_TEAMS).toEqual([
+      'DISPATCH',
+      'UPDATER',
+      'FLEET',
+      'ACCOUNTING',
+      'SAFETY',
+      'CLEANING',
+      'OTHER',
+    ])
+  })
+
+  it('the select: built-ins, the added teams by name, then Other', () => {
+    expect(teamChoices(added, label).map((choice) => choice.value)).toEqual([
+      'DISPATCH',
+      'UPDATER',
+      'FLEET',
+      'ACCOUNTING',
+      'SAFETY',
+      'CLEANING',
+      'ct2',
+      'ct1',
+      'OTHER',
+    ])
+  })
+
+  it('a key is a built-in code or an added team of this organization', () => {
+    expect(officeTeamKey('CLEANING', [])).toBe(true)
+    expect(officeTeamKey('ct1', added)).toBe(true)
+    expect(officeTeamKey('ct9', added)).toBe(false)
+    expect(officeTeamKey('PILOT', added)).toBe(false)
+    expect(teamName('ct1', added, label)).toBe('Translators')
+    expect(teamName('FLEET', added, label)).toBe('fleet')
   })
 })
+
+// ── THE FORMS ───────────────────────────────────────────────────────────────
 
 describe('the forms', () => {
   const today = new Date('2026-12-17T12:00:00.000Z')
@@ -264,11 +419,11 @@ describe('the forms', () => {
     category: 'RENT',
     description: 'December rent',
     paidTo: '',
-    tjs: '10,940',
-    rate: '10.94',
+    amount: '10,940',
+    currency: 'TJS',
   }
 
-  it('accept a date typed as 12/17/2026, and store the USD they compute', () => {
+  it('accept 12/17/2026 and one amount with its currency; no rate on the form', () => {
     expect(parseExpenseForm(good, today)).toEqual({
       ok: true,
       value: {
@@ -276,10 +431,15 @@ describe('the forms', () => {
         category: 'RENT',
         description: 'December rent',
         paidTo: null,
-        amountTjsDirams: 1_094_000,
-        rateTjsPerUsd4: 109_400,
-        amountUsdCents: 100_000,
+        currency: 'TJS',
+        amountMinor: 1_094_000,
       },
+    })
+    expect(
+      parseExpenseForm({ ...good, amount: '100', currency: 'USD' }, today),
+    ).toMatchObject({
+      ok: true,
+      value: { currency: 'USD', amountMinor: 10_000 },
     })
   })
 
@@ -295,46 +455,83 @@ describe('the forms', () => {
       ok: false,
       error: 'categoryInvalid',
     })
-    expect(refused({ description: ' ' })).toEqual({
+    expect(refused({ currency: 'EUR' })).toEqual({
       ok: false,
-      error: 'descriptionRequired',
+      error: 'currencyInvalid',
     })
-    expect(refused({ rate: '0' })).toEqual({
-      ok: false,
-      error: 'rateNotPositive',
-    })
-    expect(refused({ tjs: '-1' })).toEqual({
+    expect(refused({ amount: '-1' })).toEqual({
       ok: false,
       error: 'amountNotPositive',
     })
   })
 
-  it('a payment names a person; a person names a team', () => {
+  it('an advance names an employee; a payment names its month', () => {
+    expect(
+      parseAdvanceForm({ staffId: '', date: '12/17/2026', amount: '1' }, today),
+    ).toEqual({ ok: false, error: 'staffRequired' })
     expect(
       parsePaymentForm(
-        { staffId: '', date: '12/17/2026', tjs: '1', rate: '1' },
+        { staffId: 's1', payMonth: '2026-13', date: '12/17/2026', amount: '1' },
         today,
       ),
-    ).toEqual({ ok: false, error: 'staffRequired' })
-    expect(parseStaffForm({ name: 'Aziz', team: 'PILOT' })).toEqual({
-      ok: false,
-      error: 'teamInvalid',
-    })
-    expect(parseStaffForm({ name: ' Aziz ', team: 'UPDATER' })).toEqual({
+    ).toEqual({ ok: false, error: 'monthInvalid' })
+    expect(
+      parsePaymentForm(
+        { staffId: 's1', payMonth: '2026-11', date: '12/17/2026', amount: '1' },
+        today,
+      ),
+    ).toMatchObject({
       ok: true,
-      value: { name: 'Aziz', team: 'UPDATER' },
+      value: { payMonth: '2026-11', date: '2026-12-17' },
+    })
+  })
+
+  it('an employee has a name, a team, a salary and a start date', () => {
+    expect(
+      parseEmployeeForm(
+        {
+          name: ' Aziz ',
+          team: 'CLEANING',
+          salary: '5000',
+          startDate: '12/1/2026',
+        },
+        today,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        name: 'Aziz',
+        teamKey: 'CLEANING',
+        salaryTjsDirams: 500_000,
+        startDate: '2026-12-01',
+      },
+    })
+    expect(
+      parseEmployeeForm({ name: 'Aziz', team: 'CLEANING', salary: '' }, today),
+    ).toEqual({ ok: false, error: 'amountRequired' })
+  })
+
+  it('a rate is above zero, four decimals at most', () => {
+    expect(
+      parseRateForm({ effectiveFrom: '12/17/2026', rate: '0' }, today),
+    ).toEqual({ ok: false, error: 'rateNotPositive' })
+    expect(
+      parseRateForm({ effectiveFrom: '12/17/2026', rate: '10.94255' }, today),
+    ).toEqual({ ok: false, error: 'rateInvalid' })
+    expect(
+      parseRateForm({ effectiveFrom: '12/17/2026', rate: '10.9425' }, today),
+    ).toEqual({
+      ok: true,
+      value: { effectiveFrom: '2026-12-17', rateTjsPerUsd4: 109_425 },
     })
   })
 })
 
 describe('where a form returns to', () => {
-  it('the list it came from, with the form closed', () => {
+  it('the page it came from, with the form closed', () => {
     expect(
-      officeReturnPath(
-        '/office/expenses?category=RENT&edit=e1&add=1',
-        '/office/expenses',
-      ),
-    ).toBe('/office/expenses?category=RENT')
+      officeReturnPath('/office/pay?month=2026-11&pay=s1', '/office/pay'),
+    ).toBe('/office/pay?month=2026-11')
   })
 
   it('and nowhere outside the section', () => {
@@ -353,38 +550,34 @@ describe('where a form returns to', () => {
 })
 
 describe('the CSVs', () => {
-  it('carry codes and plain numbers, every row given', () => {
-    const csv = expensesCsv(expenseList(EXPENSES, { category: 'RENT' }))
-    const lines = csv
+  it('Expenses: the amount as entered, its currency, and both stored figures', () => {
+    const lines = expensesCsv(expenseList(EXPENSES, { category: 'RENT' }))
       .replace(/^\uFEFF/, '')
       .trim()
       .split('\r\n')
     expect(lines[0]).toBe(
-      'date,category,description,paid_to,amount_tjs,rate_tjs_per_usd,amount_usd,entered_by',
+      'date,category,description,paid_to,currency,amount,amount_tjs,rate_tjs_per_usd,amount_usd,entered_by',
     )
-    expect(lines).toHaveLength(3)
     expect(lines[1]).toBe(
-      '2026-12-01,RENT,December rent,,10940.00,10.9400,1000.00,Office',
+      '2026-12-01,RENT,December rent,,TJS,10940.00,10940.00,10.9400,1000.00,Office',
     )
-    expect(paymentsCsv(PAYMENTS).trim().split('\r\n')).toHaveLength(5)
   })
 
-  it('the Summary’s file has both currencies for every column, and a total', () => {
-    const csv = summaryCsv(
-      officeSummary(EXPENSES, PAYMENTS, {
+  it('Summary: both currencies for every column, and a total line', () => {
+    const lines = summaryCsv(
+      officeSummary(EXPENSES, EMPLOYEES, RATES, {
         from: '2026-10-01',
         to: '2026-12-31',
       }),
     )
-    const lines = csv
       .replace(/^\uFEFF/, '')
       .trim()
       .split('\r\n')
-    expect(lines).toHaveLength(5) // header, three months, total
+    expect(lines).toHaveLength(5)
     const header = lines[0]!.split(',')
-    expect(header).toHaveLength(1 + 2 * (1 + 1 + 8 + 1 + 6))
-    expect(header).toContain('rent_tjs')
-    expect(header).toContain('team_updater_usd')
+    expect(header).toHaveLength(1 + 2 * (4 + 8 + 1))
+    expect(header).toContain('salaries_owed_usd')
+    expect(header).toContain('total_office_cost_tjs')
     expect(lines.at(-1)!.startsWith('total,')).toBe(true)
   })
 })

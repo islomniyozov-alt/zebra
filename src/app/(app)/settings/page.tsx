@@ -6,6 +6,7 @@ import { settingsForScope } from '@/lib/settings'
 import { bpsToInput, centsToInput } from '@/lib/money'
 import { SettingsForm } from '../_reference/SettingsForm'
 import { PayrollCutoverForm } from './PayrollCutoverForm'
+import { OfficeSettings } from './OfficeSettings'
 import type { MessageKey } from '@/lib/i18n'
 
 // PHASE 4 §5 STEP 6 — the settings screen.
@@ -56,7 +57,7 @@ export default async function SettingsPage() {
   if (!(await currentUserCan('read', 'organization'))) notFound()
   const mayEdit = await currentUserCan('update', 'organization')
 
-  const { t } = await getLocaleContext()
+  const { t, locale } = await getLocaleContext()
 
   const { rows, cutover } = await withCurrentOrg(
     'read',
@@ -112,6 +113,9 @@ export default async function SettingsPage() {
               }}
             />
           </section>
+          {/* SETTINGS → DUSHANBE OFFICE: the rate and the teams (TMS §6.12,
+           * v11.72). Drawn only for a role that reads the office. */}
+          <OfficeSettings t={t} locale={locale} mayEdit={mayEdit} />
           {rows.map((row) => (
             <section
               key={row.companyId}

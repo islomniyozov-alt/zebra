@@ -57,7 +57,9 @@ describe('the OFFICE role', () => {
     expect(groups.map((group) => group.key)).toEqual(['office'])
     expect(groups[0]!.items.map((item) => item.href)).toEqual([
       '/office/expenses',
-      '/office/staff',
+      '/office/employees',
+      '/office/advances',
+      '/office/pay',
       '/office/summary',
     ])
   })
@@ -171,16 +173,18 @@ function officeAnswerFromSource(route: Route): string {
 }
 
 describe('every page and export route, read from the source', () => {
-  it('finds the six office routes', () => {
+  it('finds the eight office routes', () => {
     expect(
       ROUTES.filter((route) => route.route.startsWith('/office'))
         .map((route) => route.route)
         .sort(),
     ).toEqual([
+      '/office/advances',
+      '/office/employees',
+      '/office/employees/[id]',
       '/office/expenses',
       '/office/expenses/export',
-      '/office/staff',
-      '/office/staff/export',
+      '/office/pay',
       '/office/summary',
       '/office/summary/export',
     ])
@@ -269,15 +273,23 @@ const FILES = sources(SRC).map((path) => ({
   source: readFileSync(path, 'utf8'),
 }))
 
+// Settings → Dushanbe office (brief §6 R1, R10) is the one door in from
+// outside: the rate history and the added teams. Named, not a pattern, so a
+// second importer fails this file by name.
 const isOfficeFile = (file: string) =>
-  file.startsWith('src/app/(app)/office/') || /^src\/lib\/office/.test(file)
+  file.startsWith('src/app/(app)/office/') ||
+  /^src\/lib\/office/.test(file) ||
+  file === 'src/app/(app)/settings/OfficeSettings.tsx'
 
 describe('the two books do not meet', () => {
   it('only the office’s own files import the office modules', () => {
     const importers = FILES.filter(
       ({ file, source }) =>
         !isOfficeFile(file) &&
-        /from ['"](@\/lib\/office|\.\/office)[^'"]*['"]/.test(source),
+        // `from '…'`, a bare `import '…'` and `import('…')` alike.
+        /(?:from|import)\s*\(?\s*['"](@\/lib\/office|\.\/office)[^'"]*['"]/.test(
+          source,
+        ),
     )
     expect(importers.map(({ file }) => file)).toEqual([])
   })
@@ -286,7 +298,9 @@ describe('the two books do not meet', () => {
     const readers = FILES.filter(
       ({ file, source }) =>
         !isOfficeFile(file) &&
-        /\.(officeExpense|officeStaff|officeStaffPayment)\./.test(source),
+        /\.(officeExpense|officeStaff|officeStaffPayment|officeAdvance|officeSalary|officeRate|officeCustomTeam)\./.test(
+          source,
+        ),
     )
     expect(readers.map(({ file }) => file)).toEqual([])
   })

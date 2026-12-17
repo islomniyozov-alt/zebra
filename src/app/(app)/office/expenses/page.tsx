@@ -6,21 +6,16 @@ import type { MessageKey } from '@/lib/i18n'
 import type { RawParams } from '@/lib/list-view'
 import {
   expenseList,
-  lastOfficeRate,
   OFFICE_CATEGORIES,
   officeExpenseShape,
   officeRangeParams,
   officeToday,
   readOfficeExpenses,
+  readOfficeRates,
   totalsOf,
   type OfficeExpenseRow,
 } from '@/lib/office'
-import {
-  formatMinor,
-  formatRate,
-  rateToInput,
-  tjsToInput,
-} from '@/lib/office-money'
+import { formatMinor, formatRate, tjsToInput } from '@/lib/office-money'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FilterBar } from '@/components/ui/FilterBar'
@@ -42,7 +37,8 @@ import {
 // ---------------------------------------------------------------------------
 // DUSHANBE OFFICE → EXPENSES (TMS §6.12; DUSHANBE-OFFICE-BRIEF.md D10).
 //
-// The office's expenses in TJS with the rate and the stored USD figure. Every
+// The office's expenses: the amount as entered with its currency, and the
+// stored TJS, rate and USD (brief §6 R2). Every
 // row comes through `expenseList` — the same predicate the CSV and the
 // Summary call — and the totals line sums every page of the filtered set.
 // ---------------------------------------------------------------------------
@@ -70,8 +66,8 @@ export default async function OfficeExpensesPage({
 
   const data = await withCurrentOrg('read', 'office', async (tx) => {
     const expenses = await readOfficeExpenses(tx)
-    const rate = adding ? await lastOfficeRate(tx) : null
-    return { expenses, rate }
+    const rates = adding || editId !== null ? await readOfficeRates(tx) : []
+    return { expenses, rates }
   })
 
   const today = officeToday(new Date())
@@ -120,6 +116,17 @@ export default async function OfficeExpensesPage({
       sortable: true,
       truncate: true,
       render: (row) => row.paidTo ?? '—',
+    },
+    {
+      key: 'amount',
+      header: t('office.field.amount'),
+      align: 'end',
+      sortable: true,
+      render: (row) => (
+        <span className="font-mono tabular-nums">
+          {formatMinor(row.amountMinor, locale)} {row.currency}
+        </span>
+      ),
     },
     {
       key: 'tjs',
@@ -210,10 +217,11 @@ export default async function OfficeExpensesPage({
             category: 'OTHER',
             description: '',
             paidTo: '',
-            tjs: '',
-            rate: data.rate === null ? '' : rateToInput(data.rate),
+            amount: '',
+            currency: 'TJS',
           }}
           categories={categories}
+          rates={data.rates}
           words={formWords(t)}
           extra={formExtra}
           errors={formErrors(t)}
@@ -232,10 +240,11 @@ export default async function OfficeExpensesPage({
             category: editing.category,
             description: editing.description,
             paidTo: editing.paidTo ?? '',
-            tjs: tjsToInput(editing.amountTjsDirams),
-            rate: rateToInput(editing.rateTjsPerUsd4),
+            amount: tjsToInput(editing.amountMinor),
+            currency: editing.currency,
           }}
           categories={categories}
+          rates={data.rates}
           words={formWords(t)}
           extra={formExtra}
           errors={formErrors(t)}

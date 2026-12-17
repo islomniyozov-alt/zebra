@@ -5,7 +5,7 @@
 // same filtered list it was opened from. It is a URL from the browser, so it
 // is held to the section: a path under /office/ on this origin, or the
 // fallback. Never somewhere else — a form field must not become a redirect to
-// another site — and never with the form still open (`add`, `edit`).
+// another site — and never with the form still open (`add`, `edit`, `pay`).
 // ---------------------------------------------------------------------------
 
 const BASE = 'http://office.invalid'
@@ -23,6 +23,7 @@ export function officeReturnPath(back: unknown, fallback: string): string {
   }
   url.searchParams.delete('add')
   url.searchParams.delete('edit')
+  url.searchParams.delete('pay')
   const query = url.searchParams.toString()
   return query === '' ? url.pathname : `${url.pathname}?${query}`
 }

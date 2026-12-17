@@ -1,8 +1,9 @@
 import {
   officeSummary,
   officeToday,
+  readOfficeEmployees,
   readOfficeExpenses,
-  readOfficePayments,
+  readOfficeRates,
   summaryCsv,
   summaryRange,
 } from '@/lib/office'
@@ -12,8 +13,9 @@ import { officeCsv } from '../../csv-response'
 export async function GET(request: Request): Promise<Response> {
   return officeCsv(request, 'summary', async (tx, raw) => {
     const expenses = await readOfficeExpenses(tx)
-    const payments = await readOfficePayments(tx)
+    const employees = await readOfficeEmployees(tx)
+    const rates = await readOfficeRates(tx)
     const range = summaryRange(raw, officeToday(new Date()))
-    return summaryCsv(officeSummary(expenses, payments, range))
+    return summaryCsv(officeSummary(expenses, employees, rates, range))
   })
 }

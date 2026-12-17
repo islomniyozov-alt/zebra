@@ -4,15 +4,23 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { withCurrentOrg } from '@/lib/auth-context'
 import {
+  addOfficeTeam,
+  deleteOfficeAdvance,
   deleteOfficeExpense,
   deleteOfficePayment,
+  officeToday,
+  parseAdvanceForm,
+  parseEmployeeForm,
   parseExpenseForm,
   parsePaymentForm,
-  parseStaffForm,
+  parseRateForm,
+  parseTeamForm,
+  saveOfficeAdvance,
+  saveOfficeEmployee,
   saveOfficeExpense,
   saveOfficePayment,
-  saveOfficeStaff,
-  setOfficeStaffActive,
+  setOfficeEmployeeActive,
+  setOfficeRate,
   type FormResult,
 } from '@/lib/office'
 import { officeReturnPath } from '@/lib/office-return'
@@ -20,12 +28,12 @@ import { officeReturnPath } from '@/lib/office-return'
 // ---------------------------------------------------------------------------
 // THE DUSHANBE OFFICE'S WRITES (TMS §6.12). AGENTS.md's shape: each action
 // reads the form, calls ONE function in `src/lib/office.ts`, revalidates and
-// returns. The rules — what a rate may be, who may be paid — live there,
-// where a test reaches them without a session.
+// returns. The rules — the rate in force, who may be advanced, what a team
+// key may be — live there, where a test reaches them without a session.
 //
-// Each runs behind `withCurrentOrg` with the office permission it needs, so
-// a role without `office:create` cannot add a row by posting the form, and
-// the audit extension attributes every write to the person.
+// Each runs behind `withCurrentOrg` with the permission it needs: `office:*`
+// for the section's own entries, and `organization:update` (OWNER, ADMIN)
+// for the rate and the teams in Settings, which OFFICE does not hold.
 // ---------------------------------------------------------------------------
 
 export interface OfficeFormState {
@@ -45,7 +53,7 @@ const idOf = (form: FormData): string | null => {
   return typeof id === 'string' && id !== '' ? id : null
 }
 
-/** Back to the list the form was opened from, its filters kept. */
+/** Back to the page the form was opened from, its filters kept. */
 function done(form: FormData, fallback: string): never {
   revalidatePath('/office', 'layout')
   redirect(officeReturnPath(form.get('back'), fallback))
@@ -82,19 +90,40 @@ export async function deleteExpenseAction(
   return refused(result) ?? done(form, '/office/expenses')
 }
 
+export async function saveAdvanceAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const parsed = parseAdvanceForm(fields(form))
+  if (!parsed.ok) return { error: parsed.error }
+  const result = await withCurrentOrg('create', 'office', (tx, session) =>
+    saveOfficeAdvance(tx, session, parsed.value),
+  )
+  return refused(result) ?? done(form, '/office/advances')
+}
+
+export async function deleteAdvanceAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const id = idOf(form)
+  if (id === null) return { error: 'notFound' }
+  const result = await withCurrentOrg('delete', 'office', (tx, session) =>
+    deleteOfficeAdvance(tx, session, id),
+  )
+  return refused(result) ?? done(form, '/office/advances')
+}
+
 export async function savePaymentAction(
   _previous: OfficeFormState,
   form: FormData,
 ): Promise<OfficeFormState> {
   const parsed = parsePaymentForm(fields(form))
   if (!parsed.ok) return { error: parsed.error }
-  const id = idOf(form)
-  const result = await withCurrentOrg(
-    id === null ? 'create' : 'update',
-    'office',
-    (tx, session) => saveOfficePayment(tx, session, id, parsed.value),
+  const result = await withCurrentOrg('create', 'office', (tx, session) =>
+    saveOfficePayment(tx, session, parsed.value),
   )
-  return refused(result) ?? done(form, '/office/staff')
+  return refused(result) ?? done(form, '/office/pay')
 }
 
 export async function deletePaymentAction(
@@ -106,33 +135,67 @@ export async function deletePaymentAction(
   const result = await withCurrentOrg('delete', 'office', (tx, session) =>
     deleteOfficePayment(tx, session, id),
   )
-  return refused(result) ?? done(form, '/office/staff')
+  return refused(result) ?? done(form, '/office/pay')
 }
 
-export async function saveStaffAction(
+export async function saveEmployeeAction(
   _previous: OfficeFormState,
   form: FormData,
 ): Promise<OfficeFormState> {
-  const parsed = parseStaffForm(fields(form))
+  const parsed = parseEmployeeForm(fields(form))
   if (!parsed.ok) return { error: parsed.error }
   const id = idOf(form)
+  const today = officeToday(new Date())
   const result = await withCurrentOrg(
     id === null ? 'create' : 'update',
     'office',
-    (tx, session) => saveOfficeStaff(tx, session, id, parsed.value),
+    (tx, session) => saveOfficeEmployee(tx, session, id, parsed.value, today),
   )
-  return refused(result) ?? done(form, '/office/staff?tab=people')
+  return refused(result) ?? done(form, '/office/employees')
 }
 
-export async function setStaffActiveAction(
+export async function setEmployeeActiveAction(
   _previous: OfficeFormState,
   form: FormData,
 ): Promise<OfficeFormState> {
   const id = idOf(form)
   if (id === null) return { error: 'notFound' }
   const active = form.get('active') === 'true'
-  const result = await withCurrentOrg('update', 'office', (tx) =>
-    setOfficeStaffActive(tx, id, active),
+  const today = officeToday(new Date())
+  const result = await withCurrentOrg('update', 'office', (tx, session) =>
+    setOfficeEmployeeActive(tx, session, id, active, today),
   )
-  return refused(result) ?? done(form, '/office/staff?tab=people')
+  return refused(result) ?? done(form, '/office/employees')
+}
+
+/** Settings → Dushanbe office: the rate. OWNER and ADMIN only (R1). */
+export async function setRateAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const parsed = parseRateForm(fields(form))
+  if (!parsed.ok) return { error: parsed.error }
+  const result = await withCurrentOrg('update', 'organization', (tx, session) =>
+    setOfficeRate(tx, session, parsed.value),
+  )
+  if (!result.ok) return { error: result.error }
+  revalidatePath('/settings')
+  revalidatePath('/office', 'layout')
+  return { error: null }
+}
+
+/** Settings → Dushanbe office: a team. OWNER and ADMIN only (R10). */
+export async function addTeamAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const parsed = parseTeamForm(fields(form))
+  if (!parsed.ok) return { error: parsed.error }
+  const result = await withCurrentOrg('update', 'organization', (tx, session) =>
+    addOfficeTeam(tx, session, parsed.value),
+  )
+  if (!result.ok) return { error: result.error }
+  revalidatePath('/settings')
+  revalidatePath('/office', 'layout')
+  return { error: null }
 }

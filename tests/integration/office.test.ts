@@ -4,27 +4,35 @@ import { withOrg } from '@/lib/tenancy'
 import { LOAD_WRITE_TIMEOUT_MS } from '@/lib/loads'
 import { changeUserRole } from '@/lib/users'
 import {
+  addOfficeTeam,
+  deleteOfficeAdvance,
   deleteOfficeExpense,
   expenseList,
-  lastOfficeRate,
+  advanceList,
   officeSummary,
+  parseAdvanceForm,
+  parseEmployeeForm,
   parseExpenseForm,
   parsePaymentForm,
-  paymentList,
+  parseRateForm,
+  readOfficeEmployees,
   readOfficeExpenses,
-  readOfficePayments,
-  readOfficeStaff,
+  readOfficeRates,
+  readOfficeTeams,
+  saveOfficeAdvance,
+  saveOfficeEmployee,
   saveOfficeExpense,
   saveOfficePayment,
-  saveOfficeStaff,
-  setOfficeStaffActive,
+  setOfficeEmployeeActive,
+  setOfficeRate,
   totalsOf,
 } from '@/lib/office'
+import { payMonthLine, payTotals } from '@/lib/office-pay'
 import { dropOrganization, seedOrganization, type OrgFixture } from './fixtures'
 import type { PrismaClient } from '@/generated/prisma/client'
 
 // ---------------------------------------------------------------------------
-// THE DUSHANBE OFFICE AGAINST THE DATABASE (TMS §6.12, migration 79).
+// THE DUSHANBE OFFICE AGAINST THE DATABASE (TMS §6.12, migrations 79 and 81).
 //
 // Through the zebra_app role and row-level security, two organizations each
 // carrying the fixture's office rows. The money is checked against Postgres's
@@ -56,22 +64,28 @@ const actorOf = (fixture: OrgFixture) => ({
   userId: fixture.userId,
 })
 
-const parsedExpense = (fields: Record<string, string>) => {
-  const parsed = parseExpenseForm(
-    {
-      date: '12/17/2026',
-      category: 'UTILITIES',
-      description: `Electricity ${nonce}`,
-      paidTo: 'Barqi Tojik',
-      tjs: '1,094.00',
-      rate: '10.94',
-      ...fields,
-    },
-    today,
-  )
-  if (!parsed.ok) throw new Error(parsed.error)
-  return parsed.value
+const ok = <T>(
+  result: { ok: true; value: T } | { ok: false; error: string },
+): T => {
+  if (!result.ok) throw new Error(result.error)
+  return result.value
 }
+
+const expenseInput = (fields: Record<string, string>) =>
+  ok(
+    parseExpenseForm(
+      {
+        date: '12/17/2026',
+        category: 'UTILITIES',
+        description: `Electricity ${nonce}`,
+        paidTo: 'Barqi Tojik',
+        amount: '1,094.00',
+        currency: 'TJS',
+        ...fields,
+      },
+      today,
+    ),
+  )
 
 beforeAll(async () => {
   owner = retryingClient(process.env.DIRECT_DATABASE_URL!)
@@ -88,167 +102,350 @@ afterAll(async () => {
   await owner.$disconnect()
 })
 
-describe('an expense, saved', () => {
-  it('stores TJS, the rate and the USD they make, on a typed date', async () => {
-    const saved = await inOrg(orgA, (tx) =>
-      saveOfficeExpense(tx, actorOf(orgA), null, parsedExpense({})),
+describe('one amount, its currency, the rate in force (R1, R2)', () => {
+  it('a TJS expense stores the dirams, the rate on its date and the USD', async () => {
+    const saved = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(tx, actorOf(orgA), null, expenseInput({})),
+      ),
     )
-    expect(saved.ok).toBe(true)
     const row = await owner.officeExpense.findUniqueOrThrow({
-      where: { id: saved.ok ? saved.value.id : '' },
+      where: { id: saved.id },
     })
     expect(row.date.toISOString().slice(0, 10)).toBe('2026-12-17')
-    expect(row.amountTjsDirams).toBe(109_400)
+    expect(row.currency).toBe('TJS')
+    expect(row.amountMinor).toBe(109_400)
     expect(row.rateTjsPerUsd4).toBe(109_400)
+    expect(row.amountTjsDirams).toBe(109_400)
     expect(row.amountUsdCents).toBe(10_000)
     expect(row.enteredByUserId).toBe(orgA.userId)
-    expect(row.organizationId).toBe(orgA.organizationId)
+  })
+
+  it('a USD expense stores the cents and the dirams they make', async () => {
+    const saved = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgA),
+          null,
+          expenseInput({ amount: '100', currency: 'USD' }),
+        ),
+      ),
+    )
+    const row = await owner.officeExpense.findUniqueOrThrow({
+      where: { id: saved.id },
+    })
+    expect(row.currency).toBe('USD')
+    expect(row.amountMinor).toBe(10_000)
+    expect(row.amountUsdCents).toBe(10_000)
+    expect(row.amountTjsDirams).toBe(109_400)
+  })
+
+  it('an entry dated before any rate is refused by name, and nothing is written', async () => {
+    const before = await owner.officeExpense.count({
+      where: { organizationId: orgA.organizationId },
+    })
+    const refused = await inOrg(orgA, (tx) =>
+      saveOfficeExpense(
+        tx,
+        actorOf(orgA),
+        null,
+        expenseInput({ date: '12/31/2025' }),
+      ),
+    )
+    expect(refused).toEqual({ ok: false, error: 'noRate' })
+    expect(
+      await owner.officeExpense.count({
+        where: { organizationId: orgA.organizationId },
+      }),
+    ).toBe(before)
+  })
+
+  it('a new rate applies from its date on, and rows already saved keep theirs', async () => {
+    const first = (
+      await owner.officeExpense.findMany({
+        where: { organizationId: orgA.organizationId, currency: 'TJS' },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((row) => [row.id, row.rateTjsPerUsd4, row.amountUsdCents])
+
+    ok(
+      await inOrg(orgA, (tx) =>
+        setOfficeRate(
+          tx,
+          actorOf(orgA),
+          ok(parseRateForm({ effectiveFrom: '01/01/2027', rate: '11' }, today)),
+        ),
+      ),
+    )
+    const rates = await inOrg(orgA, (tx) => readOfficeRates(tx))
+    expect(rates.map((rate) => rate.rateTjsPerUsd4).sort()).toEqual([
+      109_400, 110_000,
+    ])
+
+    const january = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgA),
+          null,
+          expenseInput({ date: '01/05/2027' }),
+        ),
+      ),
+    )
+    const row = await owner.officeExpense.findUniqueOrThrow({
+      where: { id: january.id },
+    })
+    expect(row.rateTjsPerUsd4).toBe(110_000)
+    expect(row.amountUsdCents).toBe(9_945)
+
+    const after = (
+      await owner.officeExpense.findMany({
+        where: { id: { in: first.map(([id]) => id as string) } },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((r) => [r.id, r.rateTjsPerUsd4, r.amountUsdCents])
+    expect(after).toEqual(first)
   })
 
   it('and the database refuses a rate of zero on its own', async () => {
     await expect(
-      owner.officeExpense.create({
+      owner.officeRate.create({
         data: {
           organizationId: orgA.organizationId,
-          date: new Date('2026-12-17T00:00:00.000Z'),
-          category: 'OTHER',
-          description: 'no rate',
-          amountTjsDirams: 100,
+          effectiveFrom: new Date('2026-12-17T00:00:00.000Z'),
           rateTjsPerUsd4: 0,
-          amountUsdCents: 0,
         },
       }),
-    ).rejects.toThrow(/OfficeExpense_rate_positive|check constraint/i)
+    ).rejects.toThrow(/OfficeRate_rate_positive|check constraint/i)
   })
 })
 
-describe('"the last rate used"', () => {
-  it('is the rate on the row entered last, whichever book it is in', async () => {
-    await inOrg(orgA, (tx) =>
-      saveOfficeExpense(
-        tx,
-        actorOf(orgA),
-        null,
-        parsedExpense({ rate: '10.95' }),
+describe('an employee, an advance above the salary, and the month after (R3–R5)', () => {
+  it('carries the excess into the next month, and a payment settles it', async () => {
+    const employee = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeEmployee(
+          tx,
+          actorOf(orgA),
+          null,
+          ok(
+            parseEmployeeForm(
+              {
+                name: `Dispatcher ${nonce}`,
+                team: 'DISPATCH',
+                salary: '5000',
+                startDate: '11/01/2026',
+              },
+              today,
+            ),
+          ),
+          '2026-12-17',
+        ),
       ),
     )
-    expect(await inOrg(orgA, (tx) => lastOfficeRate(tx))).toBe(109_500)
-  })
-})
-
-describe('a deleted expense', () => {
-  it('leaves every list and total, and stays in the database and the audit trail', async () => {
-    const saved = await inOrg(orgA, (tx) =>
-      saveOfficeExpense(
-        tx,
-        actorOf(orgA),
-        null,
-        parsedExpense({ description: `To delete ${nonce}` }),
+    ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeAdvance(
+          tx,
+          actorOf(orgA),
+          ok(
+            parseAdvanceForm(
+              {
+                staffId: employee.id,
+                date: '11/10/2026',
+                amount: '6000',
+                currency: 'TJS',
+              },
+              today,
+            ),
+          ),
+        ),
       ),
     )
-    if (!saved.ok) throw new Error(saved.error)
-    const id = saved.value.id
-    const before = await inOrg(orgA, (tx) => readOfficeExpenses(tx))
-    expect(before.map((row) => row.id)).toContain(id)
+    const book = async () =>
+      (await inOrg(orgA, (tx) => readOfficeEmployees(tx))).find(
+        (row) => row.id === employee.id,
+      )!
 
-    const deleted = await inOrg(orgA, (tx) =>
-      deleteOfficeExpense(tx, actorOf(orgA), id),
-    )
-    expect(deleted.ok).toBe(true)
-
-    const after = await inOrg(orgA, (tx) => readOfficeExpenses(tx))
-    expect(after.map((row) => row.id)).not.toContain(id)
-    expect(after.length).toBe(before.length - 1)
-
-    const kept = await owner.officeExpense.findUniqueOrThrow({ where: { id } })
-    expect(kept.deletedAt).not.toBeNull()
-    expect(kept.deletedByUserId).toBe(orgA.userId)
-
-    const audit = await owner.auditLog.findMany({
-      where: {
-        organizationId: orgA.organizationId,
-        entityType: 'OfficeExpense',
-        entityId: id,
-        // The extension names a soft delete for what it is (`actionFor`).
-        action: 'DELETE',
-      },
-      select: { userId: true, changes: true },
+    const november = payMonthLine(await book(), '2026-11')
+    expect(november).toMatchObject({
+      salary: 500_000,
+      advances: 600_000,
+      net: 0,
+      remaining: 0,
+      carryOut: 100_000,
     })
-    expect(audit).toHaveLength(1)
-    expect(audit[0]!.userId).toBe(orgA.userId)
-    expect(Object.keys(audit[0]!.changes as object)).toContain('deletedAt')
+    const december = payMonthLine(await book(), '2026-12')
+    expect(december).toMatchObject({
+      salary: 500_000,
+      carryIn: 100_000,
+      net: 400_000,
+      remaining: 400_000,
+      settled: false,
+    })
 
-    // A second delete finds nothing live, and says so.
-    const again = await inOrg(orgA, (tx) =>
-      deleteOfficeExpense(tx, actorOf(orgA), id),
+    ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficePayment(
+          tx,
+          actorOf(orgA),
+          ok(
+            parsePaymentForm(
+              {
+                staffId: employee.id,
+                payMonth: '2026-12',
+                date: '12/17/2026',
+                amount: '4000',
+                currency: 'TJS',
+              },
+              today,
+            ),
+          ),
+        ),
+      ),
     )
-    expect(again).toEqual({ ok: false, error: 'notFound' })
-  })
-})
+    expect(payMonthLine(await book(), '2026-12')).toMatchObject({
+      paid: 400_000,
+      remaining: 0,
+      carryOut: 0,
+      settled: true,
+      balance: 0,
+    })
 
-describe('staff pay', () => {
-  it('pays an active person, refuses an inactive one on a new payment', async () => {
-    const person = await inOrg(orgA, (tx) =>
-      saveOfficeStaff(tx, actorOf(orgA), null, {
-        name: `Dispatcher ${nonce}`,
-        team: 'DISPATCH',
+    // Inactive: no new advance, the salary stops NEXT month, nobody deleted.
+    ok(
+      await inOrg(orgA, (tx) =>
+        setOfficeEmployeeActive(
+          tx,
+          actorOf(orgA),
+          employee.id,
+          false,
+          '2026-12-17',
+        ),
+      ),
+    )
+    const refused = await inOrg(orgA, (tx) =>
+      saveOfficeAdvance(tx, actorOf(orgA), {
+        staffId: employee.id,
+        date: '2026-12-18',
+        currency: 'TJS',
+        amountMinor: 100,
+        note: null,
       }),
     )
-    if (!person.ok) throw new Error(person.error)
-    const staffId = person.value.id
-    const input = parsePaymentForm(
-      { staffId, date: '12/15/2026', tjs: '5470', rate: '10.94', note: '' },
-      today,
-    )
-    if (!input.ok) throw new Error(input.error)
-
-    const paid = await inOrg(orgA, (tx) =>
-      saveOfficePayment(tx, actorOf(orgA), null, input.value),
-    )
-    expect(paid.ok).toBe(true)
-
-    await inOrg(orgA, (tx) => setOfficeStaffActive(tx, staffId, false))
-    const refused = await inOrg(orgA, (tx) =>
-      saveOfficePayment(tx, actorOf(orgA), null, input.value),
-    )
     expect(refused).toEqual({ ok: false, error: 'staffInactive' })
-
-    // The payment already made stays, under an inactive person.
-    const payments = await inOrg(orgA, (tx) => readOfficePayments(tx))
-    expect(payments.filter((row) => row.staffId === staffId)).toHaveLength(1)
-    const staff = await inOrg(orgA, (tx) => readOfficeStaff(tx))
-    expect(staff.find((row) => row.id === staffId)?.active).toBe(false)
-
-    // And a person with payments cannot be deleted at all (NO ACTION).
+    expect(payMonthLine(await book(), '2026-12').salary).toBe(500_000)
+    expect(payMonthLine(await book(), '2027-01').salary).toBe(0)
     await expect(
-      owner.officeStaff.delete({ where: { id: staffId } }),
+      owner.officeStaff.delete({ where: { id: employee.id } }),
     ).rejects.toThrow()
   })
 })
 
-describe('the Summary agrees with the lists and with Postgres', () => {
-  it('over December, in TJS and USD, both above zero', async () => {
-    const range = { from: '2026-12-01', to: '2026-12-31' }
-    const { expenses, payments } = await inOrg(orgA, async (tx) => ({
-      expenses: await readOfficeExpenses(tx),
-      payments: await readOfficePayments(tx),
-    }))
-    const summary = officeSummary(expenses, payments, range)
-    const listed = {
-      expenses: totalsOf(expenseList(expenses, range)),
-      staff: totalsOf(paymentList(payments, range)),
-    }
-    expect(summary.total.expenses).toEqual(listed.expenses)
-    expect(summary.total.staff).toEqual(listed.staff)
+describe('a deleted advance', () => {
+  it('leaves the books, stays in the database, and the audit trail says DELETE', async () => {
+    const staffId = orgA.ids.officeStaff![0]!
+    const saved = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeAdvance(tx, actorOf(orgA), {
+          staffId,
+          date: '2026-12-16',
+          currency: 'TJS',
+          amountMinor: 12_300,
+          note: `To delete ${nonce}`,
+        }),
+      ),
+    )
+    const advancesOn = async () =>
+      (await inOrg(orgA, (tx) => readOfficeEmployees(tx)))
+        .find((row) => row.id === staffId)!
+        .advances.map((row) => row.id)
+    expect(await advancesOn()).toContain(saved.id)
 
-    const sql = async (table: 'OfficeExpense' | 'OfficeStaffPayment') => {
+    ok(
+      await inOrg(orgA, (tx) =>
+        deleteOfficeAdvance(tx, actorOf(orgA), saved.id),
+      ),
+    )
+    expect(await advancesOn()).not.toContain(saved.id)
+    const kept = await owner.officeAdvance.findUniqueOrThrow({
+      where: { id: saved.id },
+    })
+    expect(kept.deletedByUserId).toBe(orgA.userId)
+    const audit = await owner.auditLog.findMany({
+      where: {
+        organizationId: orgA.organizationId,
+        entityType: 'OfficeAdvance',
+        entityId: saved.id,
+        action: 'DELETE',
+      },
+      select: { userId: true },
+    })
+    expect(audit).toEqual([{ userId: orgA.userId }])
+    expect(
+      await inOrg(orgA, (tx) =>
+        deleteOfficeAdvance(tx, actorOf(orgA), saved.id),
+      ),
+    ).toEqual({ ok: false, error: 'notFound' })
+  })
+
+  it('and a deleted expense leaves the list the same way', async () => {
+    const saved = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgA),
+          null,
+          expenseInput({ description: `Gone ${nonce}` }),
+        ),
+      ),
+    )
+    ok(
+      await inOrg(orgA, (tx) =>
+        deleteOfficeExpense(tx, actorOf(orgA), saved.id),
+      ),
+    )
+    const rows = await inOrg(orgA, (tx) => readOfficeExpenses(tx))
+    expect(rows.map((row) => row.id)).not.toContain(saved.id)
+  })
+})
+
+describe('the Summary agrees with the Pay view, the lists and Postgres', () => {
+  it('over December, both sides above zero', async () => {
+    const range = { from: '2026-12-01', to: '2026-12-31' }
+    const { expenses, employees, rates } = await inOrg(orgA, async (tx) => ({
+      expenses: await readOfficeExpenses(tx),
+      employees: await readOfficeEmployees(tx),
+      rates: await readOfficeRates(tx),
+    }))
+    const summary = officeSummary(expenses, employees, rates, range)
+    const pay = payTotals(employees.map((e) => payMonthLine(e, '2026-12')))
+
+    // The Pay view, summed over its rows.
+    expect(pay.salary).toBeGreaterThan(0)
+    expect(summary.total.owed.tjs).toBe(pay.salary)
+    expect(summary.total.advances.tjs).toBe(pay.advances)
+    expect(summary.total.paid.tjs).toBe(pay.paid)
+
+    // The lists.
+    expect(summary.total.expenses).toEqual(
+      totalsOf(expenseList(expenses, range)),
+    )
+    const advances = employees.flatMap((e) => e.advances)
+    expect(summary.total.advances).toEqual(
+      totalsOf(advanceList(advances, range)),
+    )
+
+    // Postgres's own SUM, which shares nothing with `officeSummary`.
+    const sum = async (table: string, column: string) => {
       const rows = await owner.$queryRawUnsafe<
         { tjs: bigint | null; usd: bigint | null }[]
       >(
         `SELECT SUM("amountTjsDirams") AS tjs, SUM("amountUsdCents") AS usd
            FROM "${table}"
           WHERE "organizationId" = $1 AND "deletedAt" IS NULL
-            AND "date" BETWEEN $2::date AND $3::date`,
+            AND "${column}" BETWEEN $2::date AND $3::date`,
         orgA.organizationId,
         range.from,
         range.to,
@@ -256,25 +453,89 @@ describe('the Summary agrees with the lists and with Postgres', () => {
       return { tjs: Number(rows[0]!.tjs ?? 0), usd: Number(rows[0]!.usd ?? 0) }
     }
     const fromSql = {
-      expenses: await sql('OfficeExpense'),
-      staff: await sql('OfficeStaffPayment'),
+      expenses: await sum('OfficeExpense', 'date'),
+      advances: await sum('OfficeAdvance', 'date'),
+      paid: await sum('OfficeStaffPayment', 'payMonth'),
     }
     expect(fromSql.expenses.tjs).toBeGreaterThan(0)
-    expect(fromSql.staff.usd).toBeGreaterThan(0)
+    expect(fromSql.advances.tjs).toBeGreaterThan(0)
+    expect(fromSql.paid.usd).toBeGreaterThan(0)
     expect(summary.total.expenses).toEqual(fromSql.expenses)
-    expect(summary.total.staff).toEqual(fromSql.staff)
+    expect(summary.total.advances).toEqual(fromSql.advances)
+    expect(summary.total.paid).toEqual(fromSql.paid)
+    expect(summary.total.total.tjs).toBe(
+      summary.total.owed.tjs + fromSql.expenses.tjs,
+    )
+  })
+})
+
+describe('teams (R10)', () => {
+  it('an added team is offered to an employee; a name already used is refused', async () => {
+    const added = ok(
+      await inOrg(orgA, (tx) =>
+        addOfficeTeam(tx, actorOf(orgA), { name: `Night desk ${nonce}` }),
+      ),
+    )
+    expect(
+      await inOrg(orgA, (tx) =>
+        addOfficeTeam(tx, actorOf(orgA), {
+          name: `NIGHT DESK ${nonce}`.toUpperCase(),
+        }),
+      ),
+    ).toEqual({ ok: false, error: 'teamExists' })
+    expect(
+      await inOrg(orgA, (tx) =>
+        addOfficeTeam(tx, actorOf(orgA), { name: 'cleaning' }),
+      ),
+    ).toEqual({ ok: false, error: 'teamExists' })
+
+    const hired = await inOrg(orgA, (tx) =>
+      saveOfficeEmployee(
+        tx,
+        actorOf(orgA),
+        null,
+        {
+          name: `Night ${nonce}`,
+          teamKey: added.id,
+          salaryTjsDirams: 300_000,
+          startDate: '2026-12-01',
+        },
+        '2026-12-17',
+      ),
+    )
+    expect(hired.ok).toBe(true)
+
+    // Another organization's team is not a team here.
+    const foreign = await inOrg(orgB, (tx) =>
+      saveOfficeEmployee(
+        tx,
+        actorOf(orgB),
+        null,
+        {
+          name: `Borrowed ${nonce}`,
+          teamKey: added.id,
+          salaryTjsDirams: 300_000,
+          startDate: '2026-12-01',
+        },
+        '2026-12-17',
+      ),
+    )
+    expect(foreign).toEqual({ ok: false, error: 'teamInvalid' })
+    const teamsB = await inOrg(orgB, (tx) => readOfficeTeams(tx))
+    expect(teamsB.map((team) => team.id)).toEqual(orgB.ids.officeCustomTeam)
   })
 })
 
 describe('row-level security', () => {
   it('each organization reads its own office rows and none of the other’s', async () => {
-    const a = await inOrg(orgA, (tx) => readOfficeExpenses(tx))
-    const b = await inOrg(orgB, (tx) => readOfficeExpenses(tx))
+    const a = await inOrg(orgA, (tx) => readOfficeEmployees(tx))
+    const b = await inOrg(orgB, (tx) => readOfficeEmployees(tx))
     expect(a.length).toBeGreaterThan(0)
-    expect(b.length).toBeGreaterThan(0)
+    expect(b.map((row) => row.id)).toEqual(orgB.ids.officeStaff)
     const bIds = new Set(b.map((row) => row.id))
     expect(a.filter((row) => bIds.has(row.id))).toEqual([])
-    expect(b.map((row) => row.id)).toEqual(orgB.ids.officeExpense)
+    const ratesB = await inOrg(orgB, (tx) => readOfficeRates(tx))
+    expect(ratesB.map((rate) => rate.rateTjsPerUsd4)).toEqual([109_400])
   })
 })
 

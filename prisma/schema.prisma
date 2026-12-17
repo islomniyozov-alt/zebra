@@ -211,6 +211,10 @@ model Organization {
   officeExpenses            OfficeExpense[]
   officeStaff               OfficeStaff[]
   officeStaffPayments       OfficeStaffPayment[]
+  officeRates               OfficeRate[]
+  officeSalaries            OfficeSalary[]
+  officeAdvances            OfficeAdvance[]
+  officeCustomTeams         OfficeCustomTeam[]
 }
 
 enum PlanTier {
@@ -432,6 +436,10 @@ model User {
   officeExpensesDeleted     OfficeExpense[]            @relation("OfficeExpenseDeletedBy")
   officePaymentsEntered     OfficeStaffPayment[]       @relation("OfficePaymentEnteredBy")
   officePaymentsDeleted     OfficeStaffPayment[]       @relation("OfficePaymentDeletedBy")
+  officeRatesSet            OfficeRate[]               @relation("OfficeRateSetBy")
+  officeAdvancesEntered     OfficeAdvance[]            @relation("OfficeAdvanceEnteredBy")
+  officeAdvancesDeleted     OfficeAdvance[]            @relation("OfficeAdvanceDeletedBy")
+  officeTeamsCreated        OfficeCustomTeam[]         @relation("OfficeCustomTeamCreatedBy")
 
   @@index([isActive])
 }
@@ -4779,13 +4787,10 @@ enum OfficeExpenseCategory {
   OTHER
 }
 
-enum OfficeTeam {
-  DISPATCH
-  ACCOUNTING
-  SAFETY
-  FLEET
-  UPDATER
-  OTHER
+/// The currency a money entry was made in (migration 81, brief §6 R2).
+enum OfficeCurrency {
+  TJS
+  USD
 }
 
 model OfficeExpense {
@@ -4798,6 +4803,9 @@ model OfficeExpense {
   description     String
   /// Free text, optional: a landlord, a shop, a person.
   paidTo          String?
+  /// The amount as entered, in `currency`'s minor unit (brief §6 R2).
+  currency        OfficeCurrency        @default(TJS)
+  amountMinor     Int
   amountTjsDirams Int
   /// Somoni per dollar, in ten-thousandths. Above zero (a CHECK in migration 79).
   rateTjsPerUsd4  Int
@@ -4825,11 +4833,16 @@ model OfficeStaff {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  name   String
-  team   OfficeTeam
-  active Boolean    @default(true)
+  name      String
+  /// A built-in team code (`OFFICE_TEAMS`) or an `OfficeCustomTeam` id (R10).
+  teamKey   String
+  active    Boolean  @default(true)
+  /// The first month a salary is owed for (brief §6 R3).
+  startDate DateTime @db.Date
 
   payments OfficeStaffPayment[]
+  salaries OfficeSalary[]
+  advances OfficeAdvance[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4847,7 +4860,11 @@ model OfficeStaffPayment {
   staffId String
   staff   OfficeStaff @relation(fields: [staffId], references: [id], onDelete: NoAction)
 
-  date            DateTime @db.Date
+  date            DateTime       @db.Date
+  /// The month this payment is FOR, the first of it (brief §6 R4).
+  payMonth        DateTime       @db.Date
+  currency        OfficeCurrency @default(TJS)
+  amountMinor     Int
   amountTjsDirams Int
   rateTjsPerUsd4  Int
   amountUsdCents  Int
@@ -4865,4 +4882,93 @@ model OfficeStaffPayment {
 
   @@index([organizationId, date])
   @@index([staffId])
+}
+
+/// THE TJS-PER-USD RATE, one for the organization, with its history (brief
+/// §6 R1). Append-only. The rate in force on a date is the row with the latest
+/// `effectiveFrom` on or before it (`rateInForce`, src/lib/office-rate.ts).
+model OfficeRate {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  effectiveFrom  DateTime @db.Date
+  /// Somoni per dollar, in ten-thousandths. Above zero (a CHECK in migration 81).
+  rateTjsPerUsd4 Int
+
+  setByUserId String?
+  setBy       User?   @relation("OfficeRateSetBy", fields: [setByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, effectiveFrom])
+}
+
+/// An employee's monthly salary FROM a month on (brief §6 R3). The salary
+/// owed for a month is the row with the latest `fromMonth` on or before it.
+model OfficeSalary {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  staffId String
+  staff   OfficeStaff @relation(fields: [staffId], references: [id], onDelete: NoAction)
+
+  /// The first of a month (a CHECK in migration 81).
+  fromMonth       DateTime @db.Date
+  amountTjsDirams Int
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([staffId, fromMonth])
+  @@index([organizationId])
+}
+
+/// A cash advance, deducted from the salary of its date's month (brief §6 R5).
+model OfficeAdvance {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  staffId String
+  staff   OfficeStaff @relation(fields: [staffId], references: [id], onDelete: NoAction)
+
+  date            DateTime       @db.Date
+  currency        OfficeCurrency @default(TJS)
+  amountMinor     Int
+  rateTjsPerUsd4  Int
+  amountTjsDirams Int
+  amountUsdCents  Int
+  note            String?
+
+  enteredByUserId String?
+  enteredBy       User?   @relation("OfficeAdvanceEnteredBy", fields: [enteredByUserId], references: [id], onDelete: SetNull)
+
+  deletedAt       DateTime?
+  deletedByUserId String?
+  deletedBy       User?     @relation("OfficeAdvanceDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, date])
+  @@index([staffId])
+}
+
+/// A team OWNER or ADMIN added in Settings → Dushanbe office (addendum 2,
+/// brief §6 R10). The seven built-in teams are code, not rows.
+model OfficeCustomTeam {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name String
+
+  createdByUserId String?
+  createdBy       User?   @relation("OfficeCustomTeamCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@unique([organizationId, name])
 }
