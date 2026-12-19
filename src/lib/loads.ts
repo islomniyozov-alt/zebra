@@ -780,45 +780,6 @@ export const UI_OPERATIONAL_STATUSES: LoadOperationalStatus[] = [
 // because documents.ts needs it and has no business importing this module.
 export { podConfirmed }
 
-/**
- * The predicate behind the loads list's search box.
- *
- * CONTAINS, NOT EQUALS, AND THE DISTINCTION IS DELIBERATE. Exact matching is
- * the rule for JOINING a trip to a load — `planTripWrite` refuses to guess
- * that "T-115HXB4HH" and "115HXB4HH" are one reference, because guessing there
- * attaches freight to the wrong load and nobody sees it happen.
- *
- * SEARCHING IS THE OPPOSITE PROBLEM. A dispatcher holding a Relay screen types
- * what is printed in front of them, and both the prefixed and the bare form
- * exist in the wild. A substring match finds the load under either shape and a
- * human reads the answer — which is the whole question being asked: is this
- * trip in the system?
- *
- * THE LOAD NUMBER IS SEARCHED TOO. A box on a loads list that refused the
- * number printed down every other row of the same table would be a trap.
- *
- * An empty term is no filter at all, rather than a filter matching everything
- * — the caller spreads this into a `where` and `{}` is what "not filtering"
- * has to look like there.
- */
-export function loadSearchWhere(term: string): Prisma.LoadWhereInput {
-  const trimmed = term.trim()
-  if (trimmed === '') return {}
-  // AND THE NAMES (TMS §7.4 v11.52, Uktam item 2): the customer and either
-  // driver seat, which is what an office reads down the row besides numbers.
-  const name = { contains: trimmed, mode: 'insensitive' } as const
-  const person = { OR: [{ firstName: name }, { lastName: name }] }
-  return {
-    OR: [
-      { referenceNumber: name },
-      { loadNumber: name },
-      { customer: { name } },
-      { driver: person },
-      { coDriver: person },
-    ],
-  }
-}
-
 /** The four columns a stop and a facility both carry. Null means "not given". */
 export interface StopAddressInput {
   addressLine1: string | null

@@ -779,8 +779,9 @@ const en = {
   'stop.departed': 'departed',
   'stop.late': 'late',
   'stop.early': 'early',
-  'loads.filter.reference': 'Reference',
-  'loads.filter.referencePlaceholder': 'Trip or load number',
+  'loads.filter.search':
+    'Search loads: load #, trip or reference, driver, truck, trailer, customer, authority, pickup or delivery place, PO, BOL, invoice #, amount, date',
+  'loads.filter.searchPlaceholder': 'Search loads',
   'loads.column.company': 'Authority',
   'loads.column.customer': 'Customer',
   'loads.column.pickup': 'Pickup',
@@ -4621,8 +4622,9 @@ const ru: Dictionary = {
   'stop.departed': 'выезд',
   'stop.late': 'опоздание',
   'stop.early': 'раньше',
-  'loads.filter.reference': 'Номер',
-  'loads.filter.referencePlaceholder': 'Номер рейса или груза',
+  'loads.filter.search':
+    'Поиск грузов: № груза, рейс или референс, водитель, трак, прицеп, клиент, компания, место погрузки или выгрузки, PO, BOL, № счёта, сумма, дата',
+  'loads.filter.searchPlaceholder': 'Поиск грузов',
   'loads.column.company': 'Перевозчик',
   'loads.column.customer': 'Клиент',
   'loads.column.pickup': 'Погрузка',

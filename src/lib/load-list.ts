@@ -4,7 +4,7 @@ import type {
   Prisma,
 } from '@/generated/prisma/client'
 import { readyToInvoiceWhere } from './invoices'
-import { loadSearchWhere } from './loads'
+import { loadSearchWhere } from './load-search'
 import { tabWhere } from './load-tabs'
 import { dateRange, type DateRange } from './date-range'
 import {
@@ -110,7 +110,7 @@ export function loadListWhere(
       { deletedAt: null },
       scope,
       params.company ? { companyId: params.company } : {},
-      loadSearchWhere(params.ref),
+      loadSearchWhere(params.ref, ctx),
       params.customer ? { customerId: params.customer } : {},
       // EITHER SEAT. A team load is the second driver's load too (§6.4 part 3).
       params.driver

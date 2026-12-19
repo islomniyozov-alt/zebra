@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { retryingClient } from '../retrying-client'
 import { runInOrg, withOrg } from '@/lib/tenancy'
 import { createPrismaClient, statementsOf } from '@/lib/db'
-import { LOAD_WRITE_TIMEOUT_MS, loadSearchWhere } from '@/lib/loads'
+import { LOAD_WRITE_TIMEOUT_MS } from '@/lib/loads'
+import { loadSearchWhere } from '@/lib/load-search'
 import { ensureRelayCustomer } from '@/lib/relay-import'
 import { planTrips } from '@/lib/trips-import'
 import { tripRateJoin } from '@/lib/inbound-email'
@@ -1305,10 +1306,12 @@ describe('finding a trip by the number dispatch quotes', () => {
   // answer, asked against real Postgres because `contains` and `insensitive`
   // are translated into SQL rather than evaluated in JavaScript. A predicate
   // that compiles is not a predicate that matches.
+  // No date words here, so the zones are not consulted.
+  const SEARCH_CTX = { zones: [], today: '2026-12-19' }
   const find = (term: string) =>
     inOrg((tx) =>
       tx.load.findMany({
-        where: { deletedAt: null, ...loadSearchWhere(term) },
+        where: { deletedAt: null, ...loadSearchWhere(term, SEARCH_CTX) },
         select: { referenceNumber: true },
       }),
     )
@@ -1343,7 +1346,10 @@ describe('finding a trip by the number dispatch quotes', () => {
     ])
     const found = await inOrg((tx) =>
       tx.load.findMany({
-        where: { deletedAt: null, ...loadSearchWhere(load.loadNumber) },
+        where: {
+          deletedAt: null,
+          ...loadSearchWhere(load.loadNumber, SEARCH_CTX),
+        },
         select: { id: true },
       }),
     )

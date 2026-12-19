@@ -430,8 +430,8 @@ export default async function AccountingInvoicesPage({
           groups={[]}
           search={{
             param: 'q',
-            label: t('loads.filter.reference'),
-            placeholder: t('loads.filter.referencePlaceholder'),
+            label: t('loads.filter.search'),
+            placeholder: t('loads.filter.searchPlaceholder'),
           }}
           clearLabel={t('filter.clear')}
           moreLabel={t('filter.more')}

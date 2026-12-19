@@ -8,6 +8,7 @@ import {
   type ViewContext,
 } from './load-views'
 import { weekOf } from './settlement-week'
+import { parseLoadSearch, type SearchWord } from './load-search'
 import { statesInZone, ZONE_CHOICES } from './stop-time'
 import type { TxClient } from './tenancy'
 
@@ -256,24 +257,81 @@ function rangeSql(
 }
 
 /**
- * The list's base filters in SQL: scope, authority, the reference search, the
- * broker, and the driver in either seat. The `where` of `loadListWhere().base`.
+ * One search word in SQL: `loadSearchWhere`'s word, spelled for the page's
+ * rows and counts (`load-search.ts` owns the rules). Each relation is an
+ * `IN (SELECT …)` over its own table, which Postgres computes once per
+ * statement rather than once per load.
+ */
+function searchWordSql(word: SearchWord): Prisma.Sql {
+  const t = `%${word.text}%`
+  const either: Prisma.Sql[] = [
+    Prisma.sql`l."loadNumber" ILIKE ${t}`,
+    Prisma.sql`l."referenceNumber" ILIKE ${t}`,
+    Prisma.sql`l."poNumber" ILIKE ${t}`,
+    Prisma.sql`l."bolNumber" ILIKE ${t}`,
+    Prisma.sql`l."customerId" IN (SELECT c."id" FROM "Customer" c WHERE c."name" ILIKE ${t})`,
+    Prisma.sql`l."companyId" IN (SELECT co."id" FROM "Company" co WHERE co."name" ILIKE ${t})`,
+    Prisma.sql`l."driverId" IN (SELECT d."id" FROM "Driver" d WHERE d."firstName" ILIKE ${t} OR d."lastName" ILIKE ${t})`,
+    Prisma.sql`l."coDriverId" IN (SELECT d."id" FROM "Driver" d WHERE d."firstName" ILIKE ${t} OR d."lastName" ILIKE ${t})`,
+    Prisma.sql`l."truckId" IN (SELECT tr."id" FROM "Truck" tr WHERE tr."unitNumber" ILIKE ${t})`,
+    Prisma.sql`l."trailerId" IN (SELECT tl."id" FROM "Trailer" tl WHERE tl."unitNumber" ILIKE ${t})`,
+    Prisma.sql`l."id" IN (
+      SELECT s."loadId" FROM "LoadStop" s
+        LEFT JOIN "Location" lo ON lo."id" = s."locationId"
+       WHERE s."name" ILIKE ${t} OR s."city" ILIKE ${t}
+          OR s."referenceNumber" ILIKE ${t}
+          OR lo."name" ILIKE ${t} OR lo."facilityCode" ILIKE ${t})`,
+    Prisma.sql`l."id" IN (
+      SELECT il."loadId" FROM "InvoiceLine" il
+        JOIN "Invoice" i ON i."id" = il."invoiceId"
+       WHERE il."loadId" IS NOT NULL AND i."deletedAt" IS NULL
+         AND i."invoiceNumber" ILIKE ${t})`,
+  ]
+  if (word.cents) {
+    const { min, max } = word.cents
+    either.push(
+      Prisma.sql`l."linehaulCents" BETWEEN ${min} AND ${max}`,
+      Prisma.sql`l."totalRevenueCents" BETWEEN ${min} AND ${max}`,
+      Prisma.sql`l."id" IN (
+        SELECT il."loadId" FROM "InvoiceLine" il
+          JOIN "Invoice" i ON i."id" = il."invoiceId"
+         WHERE il."loadId" IS NOT NULL AND i."deletedAt" IS NULL
+           AND (i."totalCents" BETWEEN ${min} AND ${max}
+                OR i."balanceCents" BETWEEN ${min} AND ${max}))`,
+    )
+  }
+  if (word.date) {
+    either.push(
+      between(stopDay('PICKUP'), word.date, word.date),
+      between(stopDay('DELIVERY'), word.date, word.date),
+    )
+  }
+  return Prisma.sql`COALESCE((${Prisma.join(either, ' OR ')}), false)`
+}
+
+/** The search in SQL: every word must match (AND). */
+export function loadSearchSql(term: string, today: string): Prisma.Sql | null {
+  const words = parseLoadSearch(term, today)
+  if (words.length === 0) return null
+  return Prisma.join(words.map(searchWordSql), ' AND ')
+}
+
+/**
+ * The list's base filters in SQL: scope, authority, the search, the broker,
+ * and the driver in either seat. The `where` of `loadListWhere().base`.
  */
 function baseSql(
   params: LoadListParams,
   companyScopes: readonly string[],
+  ctx: ViewContext,
 ): Prisma.Sql {
   const parts: Prisma.Sql[] = [Prisma.sql`l."deletedAt" IS NULL`]
   if (companyScopes.length > 0) {
     parts.push(Prisma.sql`l."companyId" = ANY(${[...companyScopes]}::text[])`)
   }
   if (params.company) parts.push(Prisma.sql`l."companyId" = ${params.company}`)
-  if (params.ref.trim() !== '') {
-    const term = `%${params.ref.trim()}%`
-    parts.push(
-      Prisma.sql`(l."referenceNumber" ILIKE ${term} OR l."loadNumber" ILIKE ${term})`,
-    )
-  }
+  const search = loadSearchSql(params.ref, ctx.today)
+  if (search !== null) parts.push(search)
   if (params.customer) {
     parts.push(Prisma.sql`l."customerId" = ${params.customer}`)
   }
@@ -321,7 +379,7 @@ export function loadListRowsWhereSql(
       : params.billing
         ? Prisma.sql`l."billingStatus"::text = ${params.billing}`
         : Prisma.sql`true`
-  return Prisma.sql`${baseSql(params, companyScopes)}
+  return Prisma.sql`${baseSql(params, companyScopes, ctx)}
     AND ${params.status ? Prisma.sql`l."operationalStatus"::text = ${params.status}` : Prisma.sql`true`}
     AND ${billing}
     AND COALESCE(${viewSql(params, ctx)}, false)
@@ -346,7 +404,7 @@ export function loadCountGroupsSql(
       COUNT(*)::int AS n
     FROM "Load" l
     JOIN "Company" c ON c."id" = l."companyId"
-    WHERE ${baseSql(params, companyScopes)}
+    WHERE ${baseSql(params, companyScopes, ctx)}
     GROUP BY 1, 2, 3, 4, 5, 6, 7
   `
 }

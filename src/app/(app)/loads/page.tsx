@@ -355,11 +355,12 @@ export default async function LoadsPage({
           today={ctx.today}
           labels={range('delivery')}
         />
-        {/* THE ONE SEARCH BOX (§7.4, v11.52), on `?ref=` as before. */}
+        {/* THE ONE SEARCH BOX (§7.4 v11.74), on `?ref=` as before: every
+         * word must match, against any field `load-search.ts` names. */}
         <SearchBox
           param="ref"
-          label={t('loads.filter.reference')}
-          placeholder={t('loads.filter.referencePlaceholder')}
+          label={t('loads.filter.search')}
+          placeholder={t('loads.filter.searchPlaceholder')}
           showLabel={false}
           className="flex items-center"
         />
