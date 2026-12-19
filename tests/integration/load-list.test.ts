@@ -500,7 +500,16 @@ describe('each loads tab agrees with its list, both above zero', () => {
         return counts.tabs[tab as keyof typeof counts.tabs]
       })
       expect(keysOf(listed)).toEqual(
-        tab === 'all' ? Object.keys(ids).sort() : EXPECTED[tab],
+        tab === 'all'
+          ? Object.keys(ids).sort()
+          : tab === 'needsCrew'
+            ? // NEEDS CREW (§6.7 v11.76): no load here holds a truck, so every
+              // one is missing a seat — except the archive load, which is
+              // closed history and on no working tab.
+              Object.keys(ids)
+                .filter((key) => key !== 'archive')
+                .sort()
+            : EXPECTED[tab],
       )
       expect(counted).toBe(listed.length)
       expect(counted).toBeGreaterThan(0)
