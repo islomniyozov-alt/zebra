@@ -8,6 +8,7 @@ import {
 import { getLocaleContext } from '@/lib/locale'
 import { Table, type Column } from '@/components/ui/Table'
 import { Tabs } from '@/components/ui/Tabs'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { WarningCell, warningLabels } from '@/components/WarningCell'
 import { dispatchStatusFrom, type DispatchStatus } from '@/lib/dispatch-fields'
 import {
@@ -749,6 +750,11 @@ export default async function DriversPage({
         active={tab}
         hrefFor={(key) => keep({ tab: key, sort: null, dir: null })}
         label={t('drivers.title')}
+      />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('drivers.searchHint')}
       />
 
       {/* §7.4 — pinned above the table, not behind a menu. One click. */}

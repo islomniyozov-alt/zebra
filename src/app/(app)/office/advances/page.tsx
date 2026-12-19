@@ -20,6 +20,7 @@ import { formatMinor } from '@/lib/office-money'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Button } from '@/components/ui/Button'
 import { PageHeader } from '../../_grid/PageHeader'
 import { GridFooterNav } from '../../_grid/GridFooterNav'
@@ -176,6 +177,11 @@ export default async function OfficeAdvancesPage({
           ) : null
         }
       />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('office.advances.searchHint')}
+      />
       {adding ? (
         <AdvanceForm
           title={t('office.add.advance')}
@@ -214,11 +220,6 @@ export default async function OfficeAdvancesPage({
             truncate: true,
           },
         ]}
-        search={{
-          param: 'q',
-          label: t('office.search'),
-          placeholder: t('office.advances.searchHint'),
-        }}
         clearLabel={t('filter.clear')}
         moreLabel={t('filter.more')}
       />

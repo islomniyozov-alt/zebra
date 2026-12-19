@@ -18,6 +18,7 @@ import type { PaymentRow } from '@/lib/payments'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Tabs } from '@/components/ui/Tabs'
 import { Button } from '@/components/ui/Button'
 import { AuthorityFilter } from '../../_grid/AuthorityFilter'
@@ -300,6 +301,11 @@ export default async function AccountingPaymentsPage({
         hrefFor={tabHref}
         label={t('grid.tabs')}
       />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('accounting.payments.searchHint')}
+      />
       <SummaryStrip
         locale={locale}
         scopeLabels={{
@@ -369,11 +375,6 @@ export default async function AccountingPaymentsPage({
                 },
               ]
         }
-        search={{
-          param: 'q',
-          label: t('accounting.search'),
-          placeholder: t('accounting.payments.searchHint'),
-        }}
         clearLabel={t('filter.clear')}
         moreLabel={t('filter.more')}
       />

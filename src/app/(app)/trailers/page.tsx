@@ -1,4 +1,6 @@
 import Link from 'next/link'
+import { ListSearch } from '@/components/ui/ListSearch'
+import { rowMatches, searchWords } from '@/lib/search-words'
 import { notFound } from 'next/navigation'
 import { currentUserCan, withCurrentOrg } from '@/lib/auth-context'
 import { getLocaleContext } from '@/lib/locale'
@@ -43,6 +45,10 @@ export default async function TrailersPage({
   const showRetired = params['removed'] === '1'
   const companyParam =
     typeof params['company'] === 'string' ? params['company'] : undefined
+  // THE SEARCH BAR (§7.4 v11.75): unit, authority, type, plate, VIN.
+  const words = searchWords(
+    typeof params['q'] === 'string' ? params['q'] : null,
+  )
 
   // §6.8: a role without the read is REFUSED as a 404, never a 500 (sweep).
   if (!(await currentUserCan('read', 'trailer'))) notFound()
@@ -65,13 +71,26 @@ export default async function TrailersPage({
           type: true,
           year: true,
           plate: true,
+          vin: true,
           status: true,
           deletedAt: true,
           company: { select: { name: true } },
         },
       })
 
-      const rows: Row[] = trailers.map((trailer) => ({
+      const searched = trailers.filter((trailer) =>
+        rowMatches(
+          words,
+          [
+            trailer.unitNumber,
+            trailer.company.name,
+            trailer.type ?? '',
+            trailer.plate ?? '',
+            trailer.vin ?? '',
+          ].join(' '),
+        ),
+      )
+      const rows: Row[] = searched.map((trailer) => ({
         id: trailer.id,
         unitNumber: trailer.unitNumber,
         companyName: trailer.company.name,
@@ -138,7 +157,10 @@ export default async function TrailersPage({
 
   return (
     <>
-      <div className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3">
+      <div
+        data-page-head
+        className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3"
+      >
         <h1 className="text-lg font-medium text-ink">{t('trailers.title')}</h1>
         <div className="flex items-center gap-z3">
           <p className="text-xs text-ink-3">{t('trailers.stripeMeaning')}</p>
@@ -151,6 +173,11 @@ export default async function TrailersPage({
           ) : null}
         </div>
       </div>
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('trailers.searchHint')}
+      />
 
       <div className="flex items-center gap-z3 border-b border-border bg-surface-2 px-gutter py-z2">
         <Link

@@ -3,7 +3,6 @@
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, type ReactNode } from 'react'
 import { Button } from './Button'
-import { SearchBox } from './SearchBox'
 import { cx } from '@/lib/cx'
 
 // §7.4. Sits directly under the page title, never in a drawer. Chips, not
@@ -59,21 +58,6 @@ export interface FilterGroup {
 }
 
 /**
- * A free-text box whose value lands in the URL like every chip does.
- *
- * OPTIONAL, and absent by default: most boards here are answered by chips, and
- * a search box on a screen with nothing worth typing is furniture. The loads
- * list has one because "is trip T-115HXB4HH in the system?" is a question with
- * a typed answer and no chip can hold it.
- */
-export interface FilterSearch {
-  /** The query-string key, same contract as a group's `param`. */
-  param: string
-  label: string
-  placeholder: string
-}
-
-/**
  * §7.4.1 — two date inputs, and the label says WHICH DATE they bound.
  *
  * "Delivered", "Issued", "Paid" — never a bare "Date". Every financial list has
@@ -101,11 +85,10 @@ export interface FilterRange {
 
 interface FilterBarProps {
   groups: readonly FilterGroup[]
-  search?: FilterSearch
   range?: FilterRange
   clearLabel: string
   moreLabel: string
-  /** Further controls a screen owns, rendered after the search (§6.7). */
+  /** Further controls a screen owns, rendered after the chips (§6.7). */
   children?: ReactNode
   /**
    * The URL keys those controls write, so "Clear filters" appears when only
@@ -114,8 +97,9 @@ interface FilterBarProps {
   extraParams?: readonly string[]
   /**
    * `twoRows` (§6.7 chain two, the loads list): every chip on row one, which
-   * never wraps and scrolls sideways instead; the search, the screen's own
-   * controls and Clear filters on row two. Group labels are spoken, not shown,
+   * never wraps and scrolls sideways instead; the screen's own controls and
+   * Clear filters on row two. The search is never here: it is its own bar,
+   * `ListSearch`, above every filter row (§7.4 v11.75). Group labels are spoken, not shown,
    * because every chip already says what it is. Default `wrap` is the bar every
    * other screen has always had.
    */
@@ -137,7 +121,6 @@ function Wrap({
 
 export function FilterBar({
   groups,
-  search,
   range,
   clearLabel,
   moreLabel,
@@ -165,7 +148,7 @@ export function FilterBar({
     [params, pathname, router],
   )
 
-  // ON CHANGE, NOT ON SUBMIT, and deliberately unlike the search box (`SearchBox`). A
+  // ON CHANGE, NOT ON SUBMIT, and unlike the search bar (`ListSearch`). A
   // date input fires `change` when a day is picked, not per keystroke, so there
   // is no query behind every character and nothing to debounce — and a range
   // that needed a separate Apply would be a control people leave half-set.
@@ -183,7 +166,6 @@ export function FilterBar({
 
   const active =
     groups.some((group) => params.get(group.param) !== null) ||
-    (search !== undefined && params.get(search.param) !== null) ||
     (range !== undefined &&
       (params.get('from') !== null || params.get('to') !== null)) ||
     extraParams.some((param) => params.get(param) !== null)
@@ -262,14 +244,6 @@ export function FilterBar({
       </Wrap>
 
       <Wrap on={twoRows} className="flex flex-wrap items-center gap-z2">
-        {search ? (
-          <SearchBox
-            param={search.param}
-            label={search.label}
-            placeholder={search.placeholder}
-          />
-        ) : null}
-
         {range ? (
           <div className="flex items-center gap-z1">
             {/* WHICH DATE, said once, before both inputs (§7.4.1). */}

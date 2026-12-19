@@ -16,7 +16,7 @@ import {
 import { formatMinor, formatRate, tjsToInput } from '@/lib/office-money'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Button } from '@/components/ui/Button'
 import { PageHeader } from '../../_grid/PageHeader'
 import { GridFooterNav } from '../../_grid/GridFooterNav'
@@ -196,6 +196,11 @@ export default async function OfficeFundingPage({
           </div>
         }
       />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('office.funding.searchHint')}
+      />
       {adding ? (
         <FundingForm
           title={t('office.add.funding')}
@@ -245,16 +250,6 @@ export default async function OfficeFundingPage({
           labels={rangeLabels(t, 'office.field.date')}
         />
       </div>
-      <FilterBar
-        groups={[]}
-        search={{
-          param: 'q',
-          label: t('office.search'),
-          placeholder: t('office.funding.searchHint'),
-        }}
-        clearLabel={t('filter.clear')}
-        moreLabel={t('filter.more')}
-      />
       <Table
         columns={columns}
         rows={view.paged.rows}

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { loadSearchWhere, parseLoadSearch } from '@/lib/load-search'
 import {
   MAX_SEARCH_WORDS,
-  loadSearchWhere,
-  parseLoadSearch,
+  rowMatches,
   searchCents,
   searchDate,
-} from '@/lib/load-search'
+} from '@/lib/search-words'
 
 // ---------------------------------------------------------------------------
 // HOW A SEARCH IS READ (TMS §7.4 v11.74). What the words then match is held
@@ -91,5 +91,27 @@ describe('the box, read into words', () => {
       today: TODAY,
     })
     expect((where.AND as unknown[]).length).toBe(3)
+  })
+})
+
+describe('an in-memory list row (applyList, every grid)', () => {
+  const words = (term: string) => term.split(' ')
+  it('every word must be in the text, case aside', () => {
+    expect(rowMatches(words('inv-7 kestrel'), 'INV-7731 Kestrel Freight')).toBe(
+      true,
+    )
+    expect(rowMatches(words('inv-7 osprey'), 'INV-7731 Kestrel Freight')).toBe(
+      false,
+    )
+  })
+  it('a money word also matches an amount, to the cent or the dollar', () => {
+    expect(rowMatches(['1791.42'], 'INV-1', [179_142])).toBe(true)
+    expect(rowMatches(['1,791'], 'INV-1', [null, 179_199])).toBe(true)
+    expect(rowMatches(['1791.43'], 'INV-1', [179_142])).toBe(false)
+    expect(rowMatches(['1,792'], 'INV-1', [179_199])).toBe(false)
+  })
+  it('a bare number is text only', () => {
+    expect(rowMatches(['1791'], 'INV-1', [179_100])).toBe(false)
+    expect(rowMatches(['1791'], 'INV-1791', [])).toBe(true)
   })
 })

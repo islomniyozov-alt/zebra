@@ -27,6 +27,7 @@ import { Table, type Column } from '@/components/ui/Table'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Tabs } from '@/components/ui/Tabs'
 import { ReadyQueue, type ReadyRow } from '../../invoices/ReadyQueue'
 import { AuthorityFilter } from '../../_grid/AuthorityFilter'
@@ -419,6 +420,11 @@ export default async function AccountingInvoicesPage({
     return (
       <>
         {header}
+        <ListSearch
+          param="q"
+          label={t('search.label')}
+          placeholder={t('loads.filter.searchPlaceholder')}
+        />
         <div className="flex flex-wrap items-center gap-z3 border-b border-border bg-surface px-gutter py-z2">
           <AuthorityFilter
             companies={data.companies}
@@ -426,16 +432,6 @@ export default async function AccountingInvoicesPage({
             allLabel={t('accounting.allCompanies')}
           />
         </div>
-        <FilterBar
-          groups={[]}
-          search={{
-            param: 'q',
-            label: t('loads.filter.search'),
-            placeholder: t('loads.filter.searchPlaceholder'),
-          }}
-          clearLabel={t('filter.clear')}
-          moreLabel={t('filter.more')}
-        />
         <LoadTabTable
           rows={data.loadRows}
           total={data.loadCounts[tab]}
@@ -625,6 +621,11 @@ export default async function AccountingInvoicesPage({
   return (
     <>
       {header}
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('accounting.invoices.searchHint')}
+      />
       <SummaryStrip
         locale={locale}
         scopeLabels={{
@@ -701,11 +702,6 @@ export default async function AccountingInvoicesPage({
             })),
           },
         ]}
-        search={{
-          param: 'q',
-          label: t('accounting.search'),
-          placeholder: t('accounting.invoices.searchHint'),
-        }}
         clearLabel={t('filter.clear')}
         moreLabel={t('filter.more')}
       />

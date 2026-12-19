@@ -635,7 +635,7 @@ describe('the page, held to the section', () => {
   })
 
   it('has the search, the authority dropdown, Filters, the chooser and Export', () => {
-    expect(PAGE).toContain("param: 'q',")
+    expect(PAGE).toMatch(/\n\s+<ListSearch\s*\n\s+param="q"/)
     expect(PAGE).toContain('<AuthorityFilter')
     expect(PAGE).toContain('<TruckFilters')
     expect(PAGE).toContain('grid="trucks.trucks"')

@@ -35,7 +35,10 @@ interface Props {
  */
 export function PageHeader({ title, action, breadcrumb }: Props) {
   return (
-    <div className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3">
+    <div
+      data-page-head
+      className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3"
+    >
       <div className="flex flex-col gap-z1">
         {breadcrumb && breadcrumb.length > 0 ? (
           <p className="text-xs text-ink-3">

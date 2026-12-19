@@ -47,6 +47,7 @@ import { dirname, join, sep } from 'node:path'
 import { describeReadBack, readBackHyperdrive } from './hyperdrive-config.mjs'
 import { checkAccountFor } from './check-credentials.mjs'
 import { measureShells, reportShells } from './shell-height.mjs'
+import { measureListSearch, reportListSearch } from './list-search-position.mjs'
 import { measureTracker, reportTracker } from './tracker-render.mjs'
 import { chromium } from 'playwright'
 import { neonConfig, Pool } from '@neondatabase/serverless'
@@ -1421,6 +1422,10 @@ async function sweep() {
     // 2026-11-17). See tracker-render.mjs for the bars that crossed them.
     sums.problems += reportTracker(
       await measureTracker(shellBrowser, BASE, cookie),
+    )
+    // AND THE SEARCH BAR, IN ONE PLACE ON EVERY LIST PAGE (§7.4 v11.75).
+    sums.problems += reportListSearch(
+      await measureListSearch(shellBrowser, BASE, cookie),
     )
   } finally {
     await shellBrowser.close()

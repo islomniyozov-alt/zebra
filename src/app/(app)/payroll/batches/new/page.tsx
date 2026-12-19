@@ -21,6 +21,7 @@ import {
 import { EmptyState } from '@/components/ui/EmptyState'
 import { BatchTripsGrid } from '../BatchTripsGrid'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { PageHeader } from '../../../_grid/PageHeader'
 import { AuthorityFilter } from '../../../_grid/AuthorityFilter'
 import { gridView, pagedFooterLabel } from '../../../_grid/grid-page'
@@ -181,14 +182,14 @@ export default async function OpenBatchPage({
         // it acts on (§6.2.10 part 1): "Add 34 trips" above a grid of 34 ticked
         // rows is checkable, and the same button in a page header is not.
       />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('preview.searchHint')}
+      />
 
       <FilterBar
         groups={[]}
-        search={{
-          param: 'q',
-          label: t('accounting.search'),
-          placeholder: t('settlements.trip.load'),
-        }}
         range={{
           // THE RANGE BOUNDS THE DELIVERY DATE (MONEY-DESIGN §6, 2026-11-17).
           label: t('preview.deliveryDate'),

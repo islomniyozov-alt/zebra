@@ -16,6 +16,8 @@ import {
   type ComplianceSubject,
 } from '@/lib/compliance'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
+import { rowMatches, searchWords } from '@/lib/search-words'
 import { Table, type Column } from '@/components/ui/Table'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -69,6 +71,22 @@ export default async function SafetyPage({
     typeof params['type'] === 'string'
       ? (params['type'] as ComplianceType)
       : undefined
+  // THE SEARCH BAR (§7.4 v11.75): the driver or unit, the authority, the
+  // document's number, its issuer and notes. Rows AND chip counts.
+  const words = searchWords(
+    typeof params['q'] === 'string' ? params['q'] : null,
+  )
+  const searched = (row: ComplianceRow) =>
+    rowMatches(
+      words,
+      [
+        row.subjectLabel,
+        row.companyName,
+        row.identifier ?? '',
+        row.issuer ?? '',
+        row.notes ?? '',
+      ].join(' '),
+    )
 
   // ── WHOSE MEDICAL CERTIFICATE IS BEING FILED ────────────────────────────
   //
@@ -108,17 +126,20 @@ export default async function SafetyPage({
       const bySubject = (subject: ComplianceSubject) =>
         all.rows.filter(
           (row) =>
-            row.subject === subject && (!typeParam || row.type === typeParam),
+            row.subject === subject &&
+            (!typeParam || row.type === typeParam) &&
+            searched(row),
         ).length
       const byType = (type: ComplianceType) =>
         all.rows.filter(
           (row) =>
             row.type === type &&
-            (!subjectParam || row.subject === subjectParam),
+            (!subjectParam || row.subject === subjectParam) &&
+            searched(row),
         ).length
 
       return {
-        rows: filtered.rows,
+        rows: filtered.rows.filter(searched),
         leadDays: filtered.leadDays,
         counts: {
           subject: Object.fromEntries(
@@ -174,7 +195,7 @@ export default async function SafetyPage({
       )
     : []
 
-  const isFiltered = Boolean(subjectParam || typeParam)
+  const isFiltered = Boolean(subjectParam || typeParam || words.length > 0)
   const day = (value: Date) => value.toISOString().slice(0, 10)
 
   /** "12 days", "today", "40 days ago" — the number a person acts on. */
@@ -279,7 +300,10 @@ export default async function SafetyPage({
 
   return (
     <>
-      <div className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3">
+      <div
+        data-page-head
+        className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3"
+      >
         <h1 className="text-lg font-medium text-ink">{t('safety.title')}</h1>
         <div className="flex items-baseline gap-z4">
           <p className="max-w-[60ch] text-sm text-ink-3">
@@ -365,6 +389,11 @@ export default async function SafetyPage({
           ) : null}
         </div>
       </div>
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('safety.searchHint')}
+      />
 
       <FilterBar
         clearLabel={t('loads.filter.clear')}

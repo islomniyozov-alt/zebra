@@ -148,8 +148,11 @@ describe('the controls each list carries', () => {
   // so renaming the prop left the guard reporting nothing wrong with a page that
   // had lost its search box entirely. Two of seven breaks "did not fire", and the
   // fault was the instrument rather than the break — a leading boundary fixes it.
+  // v11.75: the search is the shared bar, its own row (tests/one-search-box
+  // holds its position and look); anchored on the tag's line start, so an
+  // `<xListSearch` is not taken for it.
   it.each([...LISTS])('%s has a search box', (name) => {
-    expect(pageSource(name)).toMatch(/\n\s+search=\{\{\s*\n\s+param: 'q'/)
+    expect(pageSource(name)).toMatch(/\n\s+<ListSearch\s*\n\s+param="q"/)
   })
 
   it.each([...LISTS])('%s has a sticky header and a sortable table', (name) => {

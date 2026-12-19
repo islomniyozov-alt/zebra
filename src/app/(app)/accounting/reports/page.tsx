@@ -47,7 +47,7 @@ import { Breakdown } from '../../_charts/Breakdown'
 import type { MessageKey } from '@/lib/i18n'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Tabs } from '@/components/ui/Tabs'
 import { PageHeader } from '../../_grid/PageHeader'
 import { GridToolbar } from '../../_grid/GridToolbar'
@@ -290,14 +290,20 @@ export default async function ReportsPage({
         }}
         label={t('grid.tabs')}
       />
+      {/* THE SEARCH BAR (§7.4 v11.75), on the driver cut only, because
+       * searching a list of drivers is not a window. */}
+      {cut !== 'driver' ? null : (
+        <ListSearch
+          param="q"
+          label={t('search.label')}
+          placeholder={t('accounting.reports.searchHint')}
+        />
+      )}
       {/* ── THE CONTROLS, ONCE, AND THE SAME ONES AS THE DASHBOARD ──────
        *
        * §6.2.7: one window control on the screen. The chips and the picker are
        * the components from `_charts` and `_grid`, not copies — a second date
-       * range beside them would be the two-window arrangement v10.16 revoked.
-       *
-       * THE SEARCH BOX STAYS, on the driver cut only, because searching a list
-       * of drivers is not a window. */}
+       * range beside them would be the two-window arrangement v10.16 revoked. */}
       <div className="flex flex-wrap items-center justify-between gap-z3 border-b border-border bg-surface px-gutter py-z2">
         <AuthorityFilter
           companies={data.charts.companies}
@@ -314,18 +320,6 @@ export default async function ReportsPage({
           }}
         />
       </div>
-      {cut !== 'driver' ? null : (
-        <FilterBar
-          groups={[]}
-          search={{
-            param: 'q',
-            label: t('accounting.search'),
-            placeholder: t('accounting.reports.searchHint'),
-          }}
-          clearLabel={t('filter.clear')}
-          moreLabel={t('filter.more')}
-        />
-      )}
       <p className="border-b border-border bg-surface-2 px-gutter py-z2 text-xs text-ink-2">
         {t('reports.windowIs')}{' '}
         <span className="font-mono" dir="ltr">

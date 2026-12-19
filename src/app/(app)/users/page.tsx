@@ -1,4 +1,6 @@
 import Link from 'next/link'
+import { ListSearch } from '@/components/ui/ListSearch'
+import { rowMatches, searchWords } from '@/lib/search-words'
 import { notFound } from 'next/navigation'
 import { currentUserCan, withCurrentOrg } from '@/lib/auth-context'
 import { getLocaleContext } from '@/lib/locale'
@@ -87,25 +89,39 @@ export default async function UsersPage({
   const mayCreate = await currentUserCan('create', 'user')
   const mayUpdate = await currentUserCan('update', 'user')
 
-  const table: Row[] = rows.map((user) => ({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    isActive: user.isActive,
-    scope:
-      user.companyNames.length === 0
-        ? t('users.scopeAll')
-        : user.companyNames.join(', '),
-    lastLogin:
-      user.lastLoginAt === null
-        ? t('users.neverSignedIn')
-        : (renderStopTime(user.lastLoginAt, null, {
-            fallbackZone: zone,
-            locale,
-          })?.text ?? '—'),
-    isSelf: user.isSelf,
-  }))
+  // THE SEARCH BAR (§7.4 v11.75): name, email, the role as shown, the scope.
+  const words = searchWords(typeof params.q === 'string' ? params.q : null)
+  const table: Row[] = rows
+    .map((user) => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      isActive: user.isActive,
+      scope:
+        user.companyNames.length === 0
+          ? t('users.scopeAll')
+          : user.companyNames.join(', '),
+      lastLogin:
+        user.lastLoginAt === null
+          ? t('users.neverSignedIn')
+          : (renderStopTime(user.lastLoginAt, null, {
+              fallbackZone: zone,
+              locale,
+            })?.text ?? '—'),
+      isSelf: user.isSelf,
+    }))
+    .filter((row) =>
+      rowMatches(
+        words,
+        [
+          row.name,
+          row.email,
+          t(`roles.${row.role}` as MessageKey),
+          row.scope,
+        ].join(' '),
+      ),
+    )
 
   const columns: Column<Row>[] = [
     {
@@ -211,7 +227,10 @@ export default async function UsersPage({
 
   return (
     <>
-      <div className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3">
+      <div
+        data-page-head
+        className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3"
+      >
         <h1 className="text-lg font-medium text-ink">{t('users.title')}</h1>
         {mayCreate ? (
           <Link href="/users/new">
@@ -221,6 +240,11 @@ export default async function UsersPage({
           </Link>
         ) : null}
       </div>
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('users.searchHint')}
+      />
 
       {refused ? (
         <p

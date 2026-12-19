@@ -50,6 +50,7 @@ interface TabsProps {
 export function Tabs({ tabs, active, hrefFor, label, trailing }: TabsProps) {
   return (
     <nav
+      data-page-tabs
       aria-label={label}
       className="flex items-stretch gap-z1 border-b border-border bg-surface px-gutter"
     >

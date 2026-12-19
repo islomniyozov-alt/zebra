@@ -19,6 +19,7 @@ import { formatMinor, formatRate, tjsToInput } from '@/lib/office-money'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Button } from '@/components/ui/Button'
 import { PageHeader } from '../../_grid/PageHeader'
 import { GridFooterNav } from '../../_grid/GridFooterNav'
@@ -208,6 +209,11 @@ export default async function OfficeExpensesPage({
           </div>
         }
       />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('office.expenses.searchHint')}
+      />
       {adding ? (
         <ExpenseForm
           title={t('office.add.expense')}
@@ -269,11 +275,6 @@ export default async function OfficeExpensesPage({
             choices: categories,
           },
         ]}
-        search={{
-          param: 'q',
-          label: t('office.search'),
-          placeholder: t('office.expenses.searchHint'),
-        }}
         clearLabel={t('filter.clear')}
         moreLabel={t('filter.more')}
       />

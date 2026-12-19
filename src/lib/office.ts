@@ -393,6 +393,12 @@ const dateSort = (row: { date: Date; createdAt: Date }) =>
 
 export const officeExpenseShape: ListShape<OfficeExpenseRow> = {
   searchText: (row) => `${row.description} ${row.paidTo ?? ''}`,
+  // As money (§7.4 v11.75): the amount as entered, and both stored figures.
+  amountsOf: (row) => [
+    row.amountMinor,
+    row.amountTjsDirams,
+    row.amountUsdCents,
+  ],
   dateOf: (row) => row.date,
   sorts: {
     date: dateSort,
@@ -411,6 +417,11 @@ export const officeExpenseShape: ListShape<OfficeExpenseRow> = {
 
 export const officeAdvanceShape: ListShape<OfficeAdvanceRow> = {
   searchText: (row) => `${row.staffName} ${row.note ?? ''}`,
+  amountsOf: (row) => [
+    row.amountMinor,
+    row.amountTjsDirams,
+    row.amountUsdCents,
+  ],
   dateOf: (row) => row.date,
   sorts: {
     date: dateSort,
@@ -427,6 +438,11 @@ export const officeAdvanceShape: ListShape<OfficeAdvanceRow> = {
 
 export const officeFundingShape: ListShape<OfficeFundingRow> = {
   searchText: (row) => `${row.broughtBy ?? ''} ${row.note ?? ''}`,
+  amountsOf: (row) => [
+    row.amountMinor,
+    row.amountTjsDirams,
+    row.amountUsdCents,
+  ],
   dateOf: (row) => row.date,
   sorts: {
     date: dateSort,

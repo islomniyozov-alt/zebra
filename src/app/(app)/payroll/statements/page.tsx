@@ -25,7 +25,7 @@ import {
 import { Table, type Column } from '@/components/ui/Table'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Tabs } from '@/components/ui/Tabs'
 import { PageHeader } from '../../_grid/PageHeader'
 import { GridToolbar } from '../../_grid/GridToolbar'
@@ -361,6 +361,11 @@ export default async function StatementsPage({
         hrefFor={(key) => payrollStripHref(key, { [TABS[0]]: PATH })}
         label={t('grid.tabs')}
       />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('accounting.payroll.searchHint')}
+      />
       <div className="flex flex-wrap items-center justify-end gap-z3 border-b border-border bg-surface px-gutter py-z2">
         <DateRangeFilter
           fromParam="from"
@@ -370,16 +375,6 @@ export default async function StatementsPage({
           labels={rangeLabels(t, 'batches.period')}
         />
       </div>
-      <FilterBar
-        groups={[]}
-        search={{
-          param: 'q',
-          label: t('accounting.search'),
-          placeholder: t('accounting.payroll.searchHint'),
-        }}
-        clearLabel={t('filter.clear')}
-        moreLabel={t('filter.more')}
-      />
       <div className="flex items-center justify-end gap-z2 border-b border-border bg-surface px-gutter py-z2">
         <GridToolbar
           grid="payroll.statements"

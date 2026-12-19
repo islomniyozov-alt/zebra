@@ -10,6 +10,7 @@ import { getLocaleContext } from '@/lib/locale'
 import type { MessageKey } from '@/lib/i18n'
 import { Table, type Column } from '@/components/ui/Table'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { WarningCell, warningLabels } from '@/components/WarningCell'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -398,7 +399,10 @@ export default async function TrucksPage({
 
   return (
     <>
-      <div className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3">
+      <div
+        data-page-head
+        className="flex items-baseline justify-between gap-z4 border-b border-border bg-surface px-gutter py-z3"
+      >
         <h1 className="text-lg font-medium text-ink">{t('trucks.title')}</h1>
         <div className="flex items-center gap-z3">
           {/* §6.5 part 1: this view, every row of it, as CSV. A plain link:
@@ -418,10 +422,15 @@ export default async function TrucksPage({
           ) : null}
         </div>
       </div>
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('trucks.filter.searchPlaceholder')}
+      />
 
       {/* §7.4, two rows as on /loads: row one the four view chips with their
-       * counts; row two the search, the authority dropdown, Filters, the
-       * chooser and Clear filters. */}
+       * counts; row two the authority dropdown, Filters, the chooser and
+       * Clear filters. The search is its own bar above (v11.75). */}
       <FilterBar
         layout="twoRows"
         clearLabel={t('trucks.filter.clear')}
@@ -441,11 +450,6 @@ export default async function TrucksPage({
             })),
           },
         ]}
-        search={{
-          param: 'q',
-          label: t('trucks.filter.search'),
-          placeholder: t('trucks.filter.searchPlaceholder'),
-        }}
       >
         <AuthorityFilter
           companies={authorities}

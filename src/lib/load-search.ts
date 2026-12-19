@@ -1,5 +1,5 @@
 import type { Prisma } from '@/generated/prisma/client'
-import { normalizeTypedDate } from './typed-date'
+import { searchCents, searchDate, searchWords } from './search-words'
 import { finalDeliveryBetween, firstPickupBetween } from './load-views'
 
 // ---------------------------------------------------------------------------
@@ -39,11 +39,7 @@ import { finalDeliveryBetween, firstPickupBetween } from './load-views'
 // holds the two spellings to the same loads, field by field.
 // ---------------------------------------------------------------------------
 
-/** Words beyond this are ignored: a pasted paragraph is not a search. */
-export const MAX_SEARCH_WORDS = 8
-
-/** The largest dollar figure an `Int` cents column can hold. */
-const MAX_DOLLARS = 21_474_835
+// The word rules themselves live in `search-words.ts`, shared with every list.
 
 export interface SearchWord {
   /** The word as typed, matched as a substring. */
@@ -54,47 +50,13 @@ export interface SearchWord {
   date: string | null
 }
 
-const MONEY = /^\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$|^\$?\.(\d{1,2})$/
-const SLASHED = /^\d{1,2}\/\d{1,2}(?:\/(?:\d{2}|\d{4}))?$/
-const ISO = /^\d{4}-\d{2}-\d{2}$/
-
-/** A word as money, or null. Exact digits; nothing is rounded. */
-export function searchCents(word: string): { min: number; max: number } | null {
-  const match = MONEY.exec(word)
-  if (!match) return null
-  const written =
-    word.startsWith('$') || word.includes(',') || word.includes('.')
-  if (!written) return null
-  const dollarsText = (match[1] ?? '0').replace(/,/g, '')
-  if (dollarsText.length > 8) return null
-  const dollars = Number(dollarsText)
-  if (dollars > MAX_DOLLARS) return null
-  const fraction = match[2] ?? match[3]
-  if (fraction === undefined) {
-    return { min: dollars * 100, max: dollars * 100 + 99 }
-  }
-  const cents = dollars * 100 + Number(fraction.padEnd(2, '0'))
-  return { min: cents, max: cents }
-}
-
-/** A word as a day, or null. `today` is `YYYY-MM-DD`, for the missing year. */
-export function searchDate(word: string, today: string): string | null {
-  if (!SLASHED.test(word) && !ISO.test(word)) return null
-  return normalizeTypedDate(word, new Date(`${today}T12:00:00.000Z`))
-}
-
 /** The search box's text, read once into words. Empty means no search. */
 export function parseLoadSearch(term: string, today: string): SearchWord[] {
-  return term
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word !== '')
-    .slice(0, MAX_SEARCH_WORDS)
-    .map((text) => ({
-      text,
-      cents: searchCents(text),
-      date: searchDate(text, today),
-    }))
+  return searchWords(term).map((text) => ({
+    text,
+    cents: searchCents(text),
+    date: searchDate(text, today),
+  }))
 }
 
 /** The day context a date word needs: the authorities' zones and today. */

@@ -31,7 +31,7 @@ import {
 import { Table, type Column } from '@/components/ui/Table'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Tabs } from '@/components/ui/Tabs'
 import { GridFooterNav } from '../../_grid/GridFooterNav'
 import { PageHeader } from '../../_grid/PageHeader'
@@ -550,6 +550,11 @@ export default async function PayrollPage({
     return (
       <>
         {header}
+        <ListSearch
+          param="q"
+          label={t('search.label')}
+          placeholder={t('batches.searchHint')}
+        />
         <div className="flex flex-wrap items-center gap-z3 border-b border-border bg-surface px-gutter py-z2">
           <BatchFilters
             today={viewContext([], new Date()).today}
@@ -566,16 +571,6 @@ export default async function PayrollPage({
             }}
           />
         </div>
-        <FilterBar
-          groups={[]}
-          search={{
-            param: 'q',
-            label: t('accounting.search'),
-            placeholder: t('batches.batch'),
-          }}
-          clearLabel={t('filter.clear')}
-          moreLabel={t('filter.more')}
-        />
         <div className="flex items-center justify-end gap-z2 border-b border-border bg-surface px-gutter py-z2">
           <GridToolbar
             grid="payroll.batches"
@@ -674,15 +669,10 @@ export default async function PayrollPage({
   return (
     <>
       {header}
-      <FilterBar
-        groups={[]}
-        search={{
-          param: 'q',
-          label: t('accounting.search'),
-          placeholder: t('payroll.driver'),
-        }}
-        clearLabel={t('filter.clear')}
-        moreLabel={t('filter.more')}
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('payroll.driver')}
       />
       <div className="flex items-center justify-between gap-z2 border-b border-border bg-surface px-gutter py-z2">
         {/* THE YEAR, because YTD is per calendar year and nothing else on this

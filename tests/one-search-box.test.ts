@@ -1,25 +1,43 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { searchedQuery } from '@/components/ui/SearchBox'
+import { SEARCH_PAUSE_MS, searchedQuery } from '@/components/ui/ListSearch'
 import {
   batchShape,
   invoiceAgeCounts,
+  invoiceShape,
   paymentStateRows,
   type BatchGridRow,
   type InvoiceGridRow,
 } from '@/lib/accounting-grids'
+import { applyList, readListParams } from '@/lib/list-view'
+import { LIST_SEARCH_PAGES } from '../scripts/list-search-position.mjs'
 import type { PaymentRow } from '@/lib/payments'
 
 // ---------------------------------------------------------------------------
-// ONE SEARCH BOX (TMS §7.4 v11.52 — owner's ruling 2026-11-23, Uktam item 2).
-// The five lists Uktam uses render the same `SearchBox`, and every count on
-// the page is taken over the rows the search left. The database side of All
-// Loads' search (names) is in tests/integration/load-list.test.ts.
+// ONE SEARCH BAR, PLATFORM-WIDE (TMS §7.4 v11.75, owner's brief 2026-12-19;
+// before it v11.52's one search box). Every list page renders the same
+// `ListSearch`, as its own row; every count on the page is taken over the rows
+// the search left. The position on the rendered page is the sweep's
+// (`listSearchPosition`); the database side of All Loads' search is
+// tests/integration/load-search.test.ts.
 // ---------------------------------------------------------------------------
 
 const source = (path: string) => readFileSync(path, 'utf8')
 
-describe('the box', () => {
+const pageSource = (page: string) =>
+  source(join('src', 'app', '(app)', page, 'page.tsx'))
+
+function sources(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) sources(path, out)
+    else if (/\.tsx?$/.test(entry.name)) out.push(path)
+  }
+  return out
+}
+
+describe('the bar', () => {
   it('writes the trimmed term and sends the reader back to page 1', () => {
     const next = searchedQuery(
       new URLSearchParams('page=4&tab=x'),
@@ -37,21 +55,24 @@ describe('the box', () => {
     expect(next.has('page')).toBe(false)
   })
 
-  it('is the one control on all five lists', () => {
-    // The filter bar renders it for the four accounting lists…
-    expect(source('src/components/ui/FilterBar.tsx')).toContain('<SearchBox')
-    for (const page of [
-      'src/app/(app)/accounting/invoices/page.tsx',
-      'src/app/(app)/accounting/payments/page.tsx',
-      'src/app/(app)/payroll/batches/page.tsx',
-      'src/app/(app)/payroll/statements/page.tsx',
-    ]) {
-      expect(source(page), page).toMatch(/search=\{\{\s*param: 'q'/)
-    }
-    // …and All Loads renders it directly, on its `?ref=`.
-    const loads = source('src/app/(app)/loads/page.tsx')
-    expect(loads).toContain('<SearchBox')
-    expect(loads).not.toContain('ReferenceSearch')
+  it('searches after a 300 ms pause', () => {
+    expect(SEARCH_PAUSE_MS).toBe(300)
+  })
+
+  it.each(LIST_SEARCH_PAGES)('%s renders the one bar', (page) => {
+    const text = pageSource(page)
+    expect(text).toContain('<ListSearch')
+    expect(text).toContain("label={t('search.label')}")
+  })
+
+  it('and no page keeps a search of its own inside a filter row', () => {
+    const own = sources(join('src', 'app')).filter((file) =>
+      /search=\{\{|<SearchBox|SearchBox'/.test(source(file)),
+    )
+    expect(own).toEqual([])
+    expect(source('src/components/ui/FilterBar.tsx')).not.toMatch(
+      /search\?: FilterSearch|<SearchBox/,
+    )
   })
 })
 
@@ -64,6 +85,7 @@ const invoice = (
   customerName: 'Werner',
   companyId: 'c-ram',
   companyName: 'RAM Haulage',
+  loadNumbers: ['L-1001'],
   issued: new Date('2026-11-01T12:00:00Z'),
   due: new Date('2026-12-01T12:00:00Z'),
   totalCents: 100_00,
@@ -131,5 +153,28 @@ describe('the counts respect the search', () => {
       createdBy: 'Uktam Badalov',
     } as unknown as BatchGridRow
     expect(batchShape.searchText(row).toLowerCase()).toContain('uktam')
+  })
+})
+
+describe('the invoice search, widened (v11.75)', () => {
+  const rows = [
+    invoice('INV-1', { loadNumbers: ['L-2207'], totalCents: 179_142 }),
+    invoice('INV-2', { customerName: 'Amazon', balanceCents: 50_00 }),
+  ]
+  const find = (q: string) =>
+    applyList(rows, readListParams({ q }), invoiceShape).map((row) => row.id)
+
+  it('finds an invoice by a load on it, the authority, and an amount', () => {
+    expect(find('L-2207')).toEqual(['INV-1'])
+    expect(find('ram amazon')).toEqual(['INV-2'])
+    expect(find('1791.42')).toEqual(['INV-1'])
+    expect(find('1,791')).toEqual(['INV-1'])
+    expect(find('$50')).toEqual(['INV-2'])
+  })
+
+  it('and not by a near miss', () => {
+    expect(find('L-2208')).toEqual([])
+    expect(find('1791.43')).toEqual([])
+    expect(find('179142')).toEqual([])
   })
 })

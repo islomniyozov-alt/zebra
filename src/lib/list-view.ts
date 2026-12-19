@@ -1,3 +1,5 @@
+import { rowMatches, searchWords } from './search-words'
+
 // ---------------------------------------------------------------------------
 // SEARCH, SORT, DATE RANGE AND COMPANY, FOR EVERY LIST IN ACCOUNTING.
 //
@@ -169,6 +171,11 @@ export interface ListShape<Row> {
    */
   searchText: (row: Row) => string
   /**
+   * The row's amounts in cents, for a search word written as money
+   * (`1,791`, `1791.42` — `search-words.ts`). Absent means no amounts.
+   */
+  amountsOf?: (row: Row) => readonly (number | null)[]
+  /**
    * The ONE date the range filters on, and the screen says which (§7.4.1).
    *
    * Absent means this list has no range, and `from`/`to` are then ignored
@@ -224,12 +231,13 @@ export function applyList<Row>(
   /** The untouched query, for the `f.<column>` keys the funnels write. */
   raw: RawParams = {},
 ): Row[] {
-  const needle = params.q?.toLowerCase() ?? null
+  // EVERY WORD MUST MATCH (§7.4 v11.75), through the one predicate.
+  const words = searchWords(params.q)
 
   const kept = rows.filter((row) => {
     if (
-      needle !== null &&
-      !shape.searchText(row).toLowerCase().includes(needle)
+      words.length > 0 &&
+      !rowMatches(words, shape.searchText(row), shape.amountsOf?.(row))
     )
       return false
 

@@ -1,3 +1,5 @@
+import { ListSearch } from '@/components/ui/ListSearch'
+import { rowMatches, searchWords } from '@/lib/search-words'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { currentUserCan, withCurrentOrg } from '@/lib/auth-context'
@@ -66,6 +68,14 @@ export default async function OfficeEmployeesPage({
   const back = hrefWith(PATH, search, { add: null, edit: null })
   const label = teamLabel(t)
   const teams = teamChoices(data.teams, label)
+  // THE SEARCH BAR (§7.4 v11.75): the name and the team as shown.
+  const words = searchWords(param(raw.q))
+  const listed = data.employees.filter((employee) =>
+    rowMatches(
+      words,
+      `${employee.name} ${teamName(employee.teamKey, data.teams, label)}`,
+    ),
+  )
   const minor = (value: number) => (
     <span className="font-mono tabular-nums">{formatMinor(value, locale)}</span>
   )
@@ -147,6 +157,11 @@ export default async function OfficeEmployeesPage({
           ) : null
         }
       />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('office.employees.searchHint')}
+      />
       {adding ? (
         <EmployeeForm
           title={t('office.add.employee')}
@@ -188,7 +203,7 @@ export default async function OfficeEmployeesPage({
       ) : null}
       <Table
         columns={columns}
-        rows={data.employees}
+        rows={listed}
         rowKey={(row) => row.id}
         caption={t('office.employees.title')}
         stripeTone={(row) => (row.active ? 'neutral' : 'warning')}

@@ -32,6 +32,7 @@ import { Table, type Column } from '@/components/ui/Table'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FilterBar } from '@/components/ui/FilterBar'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { Tabs } from '@/components/ui/Tabs'
 import { AuthorityFilter } from '../../_grid/AuthorityFilter'
 import { PageHeader } from '../../_grid/PageHeader'
@@ -502,6 +503,11 @@ export default async function ChargesPage({
     return (
       <>
         {header}
+        <ListSearch
+          param="q"
+          label={t('search.label')}
+          placeholder={t('standing.searchHint')}
+        />
         <p className="border-b border-border bg-surface-2 px-gutter py-z2 text-xs text-ink-2">
           {t('standing.hint')}
         </p>
@@ -525,11 +531,6 @@ export default async function ChargesPage({
               ],
             },
           ]}
-          search={{
-            param: 'q',
-            label: t('accounting.search'),
-            placeholder: t('standing.searchHint'),
-          }}
           clearLabel={t('filter.clear')}
           moreLabel={t('filter.more')}
         />
@@ -663,13 +664,13 @@ export default async function ChargesPage({
     return (
       <>
         {header}
+        <ListSearch
+          param="q"
+          label={t('search.label')}
+          placeholder={t('accounting.charges.searchHint')}
+        />
         <FilterBar
           groups={[]}
-          search={{
-            param: 'q',
-            label: t('accounting.search'),
-            placeholder: t('accounting.charges.searchHint'),
-          }}
           range={{
             label: t('oneTime.appliesOn'),
             fromLabel: t('accounting.from'),
@@ -793,6 +794,11 @@ export default async function ChargesPage({
     return (
       <>
         {header}
+        <ListSearch
+          param="q"
+          label={t('search.label')}
+          placeholder={t('accounting.charges.searchHint')}
+        />
         <WeekPicker
           weeks={offered.map((period) => ({
             start: day(period.start),
@@ -809,16 +815,6 @@ export default async function ChargesPage({
             {day(chosen.start)} — {day(chosen.end)}
           </span>
         </p>
-        <FilterBar
-          groups={[]}
-          search={{
-            param: 'q',
-            label: t('accounting.search'),
-            placeholder: t('accounting.charges.searchHint'),
-          }}
-          clearLabel={t('filter.clear')}
-          moreLabel={t('filter.more')}
-        />
         <div className="flex items-center justify-end gap-z2 border-b border-border bg-surface px-gutter py-z2">
           <GridToolbar
             grid="payroll.scheduled"
@@ -1007,6 +1003,11 @@ export default async function ChargesPage({
   return (
     <>
       {header}
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('accounting.charges.searchHint')}
+      />
       <FilterBar
         groups={[
           {
@@ -1035,11 +1036,6 @@ export default async function ChargesPage({
             })),
           },
         ]}
-        search={{
-          param: 'q',
-          label: t('accounting.search'),
-          placeholder: t('accounting.charges.searchHint'),
-        }}
         range={{
           label: t('charges.from'),
           fromLabel: t('accounting.from'),

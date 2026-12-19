@@ -33,7 +33,7 @@ import { DensityControl } from './DensityControl'
 import { LoadFilters } from './LoadFilters'
 import { DateRangeFilter } from '../_grid/DateRangeFilter'
 import { rangeLabels } from '../_grid/date-range-labels'
-import { SearchBox } from '@/components/ui/SearchBox'
+import { ListSearch } from '@/components/ui/ListSearch'
 import { AuthorityFilter } from '../_grid/AuthorityFilter'
 import type {
   LoadBillingStatus,
@@ -322,9 +322,18 @@ export default async function LoadsPage({
         }
       />
 
+      {/* THE SEARCH BAR (§7.4 v11.75), its own row under the tabs, on
+       * `?ref=` as before: every word must match, against any field
+       * `load-search.ts` names. */}
+      <ListSearch
+        param="ref"
+        label={t('search.label')}
+        placeholder={t('loads.filter.searchPlaceholder')}
+      />
+
       {/* ONE TOOLBAR ROW, in the brief's order: Filter · Pickup date ·
-       * Delivery date · Reference search · Authority · Export · Density ·
-       * Columns. Never in a drawer (§7.4); Clear filters is inside Filter. */}
+       * Delivery date · Authority · Export · Density · Columns. Never in a
+       * drawer (§7.4); Clear filters is inside Filter. */}
       <div
         data-filter-bar
         className="flex flex-wrap items-center gap-z2 border-b border-border bg-surface px-gutter py-z2"
@@ -354,15 +363,6 @@ export default async function LoadsPage({
           toParam="del_to"
           today={ctx.today}
           labels={range('delivery')}
-        />
-        {/* THE ONE SEARCH BOX (§7.4 v11.74), on `?ref=` as before: every
-         * word must match, against any field `load-search.ts` names. */}
-        <SearchBox
-          param="ref"
-          label={t('loads.filter.search')}
-          placeholder={t('loads.filter.searchPlaceholder')}
-          showLabel={false}
-          className="flex items-center"
         />
         {/* THE AUTHORITY, AS A DROPDOWN (§6.3, 2026-11-06); nothing when there
          * is one authority, which the component decides. */}

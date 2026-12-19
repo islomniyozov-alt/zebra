@@ -1,3 +1,5 @@
+import { ListSearch } from '@/components/ui/ListSearch'
+import { rowMatches, searchWords } from '@/lib/search-words'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { currentUserCan, withCurrentOrg } from '@/lib/auth-context'
@@ -79,6 +81,9 @@ export default async function OfficePayPage({
       line: employeeMonth(employee, month),
     }))
     .filter((row) => onPayView(row.active, row.line))
+    // THE SEARCH BAR (§7.4 v11.75): the employee's name; the totals below are
+    // over what it leaves.
+    .filter((row) => rowMatches(searchWords(param(raw.q)), row.name))
   const totals = payTotals(rows.map((row) => row.line))
   const search = searchOf(raw)
   const back = hrefWith(PATH, search, { pay: null })
@@ -177,6 +182,11 @@ export default async function OfficePayPage({
       <PageHeader
         title={t('office.pay.title')}
         breadcrumb={[t('nav.group.office'), t('office.pay.title')]}
+      />
+      <ListSearch
+        param="q"
+        label={t('search.label')}
+        placeholder={t('office.pay.searchHint')}
       />
       <div className="flex flex-wrap items-center gap-z2 border-b border-border bg-surface px-gutter py-z2">
         <Link href={monthHref(addMonths(month, -1))} className={chip(false)}>

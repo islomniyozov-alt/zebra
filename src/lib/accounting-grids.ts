@@ -47,6 +47,8 @@ export interface InvoiceGridRow {
   customerName: string
   companyId: string
   companyName: string
+  /** The loads on its lines, for the search (§7.4 v11.75). */
+  loadNumbers: string[]
   issued: Date | null
   due: Date | null
   totalCents: number
@@ -96,6 +98,10 @@ export async function readInvoices(
       companyId: true,
       company: { select: { name: true } },
       customer: { select: { name: true } },
+      lines: {
+        where: { loadId: { not: null } },
+        select: { load: { select: { loadNumber: true } } },
+      },
     },
   })
 
@@ -111,6 +117,9 @@ export async function readInvoices(
     customerName: invoice.customer.name,
     companyId: invoice.companyId,
     companyName: invoice.company.name,
+    loadNumbers: invoice.lines.flatMap((line) =>
+      line.load ? [line.load.loadNumber] : [],
+    ),
     issued: invoice.issueDate,
     due: invoice.dueDate,
     totalCents: invoice.totalCents,
@@ -161,8 +170,11 @@ export function invoiceAgeCounts(
 }
 
 export const invoiceShape: ListShape<InvoiceGridRow> = {
+  // Invoice #, broker, authority, the loads on it — and, as money, its total
+  // or balance (§7.4 v11.75).
   searchText: (row) =>
-    `${row.invoiceNumber} ${row.customerName} ${row.companyName}`,
+    `${row.invoiceNumber} ${row.customerName} ${row.companyName} ${row.loadNumbers.join(' ')}`,
+  amountsOf: (row) => [row.totalCents, row.balanceCents],
   dateOf: (row) => row.issued,
   companyIdOf: (row) => row.companyId,
   sorts: {
@@ -287,6 +299,7 @@ export function paymentStateRows(
 export const paymentShape: ListShape<PaymentRow> = {
   searchText: (row) =>
     `${row.referenceNumber ?? ''} ${row.customerName} ${row.companyName}`,
+  amountsOf: (row) => [row.amountCents, row.unappliedCents],
   dateOf: (row) => row.receivedAt,
   companyIdOf: (row) => row.companyId,
   sorts: {
@@ -568,6 +581,7 @@ export function batchesFrom(
 export const batchShape: ListShape<BatchGridRow> = {
   searchText: (row) =>
     `${row.batchNumber ?? ''} ${row.status} ${row.payCompanyName ?? ''} ${row.notes ?? ''} ${row.createdBy ?? ''}`,
+  amountsOf: (row) => [row.amountCents, row.grossCents],
   // §7.4.1 — CHECK DATE is what the range bounds here, and the bar says so. It is
   // the date somebody is looking for when they ask about a pay run; `createdAt` is
   // when a row was made, which is a fact about this software rather than the money.
@@ -752,6 +766,7 @@ export async function readStatements(
 export const statementShape: ListShape<StatementGridRow> = {
   searchText: (row) =>
     `${row.driverName} ${row.unitNumber ?? ''} ${row.settlementNumber ?? ''}`,
+  amountsOf: (row) => [row.netCents, row.grossCents],
   dateOf: (row) => row.periodStart,
   sorts: {
     driver: (row) => row.driverName,
@@ -954,6 +969,7 @@ export async function readOneTimeCharges(
 export const oneTimeShape: ListShape<OneTimeGridRow> = {
   searchText: (row) =>
     `${row.driverName} ${row.type} ${row.description} ${row.loadNumber ?? ''}`,
+  amountsOf: (row) => [row.amountCents],
   dateOf: (row) => row.appliesOn,
   sorts: {
     driver: (row) => row.driverName,
