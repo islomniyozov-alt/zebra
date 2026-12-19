@@ -432,3 +432,78 @@ Updater, Other) gives way to the owner's.
 5. **Migrated employees owe 0 a month** until their salary is entered (R3,
    §6.2); their old payments then read as paid against nothing, a negative
    balance, until it is.
+
+## 7. Overview and the cash fund (owner's brief, 2026-12-19, after `4efce68`)
+
+_TMS-DESIGN-SYSTEM.md v11.73 carries the screen (§6.12) and the routes
+(§6.8)._
+
+### 7.1 Scope (the owner's words, numbered as given)
+
+1. **Sidebar:** "Dushanbe office" itself is the link and opens the overview
+   (today's Summary page, renamed "Overview"). Remove the separate
+   "Summary" item. Sub-items stay: Expenses, Employees, Advances, Pay.
+   Office role lands on Overview too.
+2. **Cash fund.** New entry "Funding": date, amount + currency (TJS/USD,
+   saved at the rate for its date), brought by (free text), note.
+   Owner/Admin only — Office role neither sees nor enters funding.
+   Overview gets, for Owner/Admin only, a "Cash" block at the top: total
+   funded, total spent (expenses + advances + salary payments), reserve =
+   funded − spent, in TJS and USD, with the same figures per month in the
+   monthly table (funded / spent / reserve at month end). A funding list
+   page under Overview (Owner/Admin) with edit, soft delete, Export CSV.
+   Office role's Overview is unchanged (no cash block, no funding).
+
+Guards asked for: reserve equals funded − spent for every date range; an
+advance later deducted from salary is not counted twice in "spent"; Office
+cannot reach the funding routes.
+
+### 7.2 The data (migration 82)
+
+`OfficeFunding`: date, the stored amounts every office entry carries
+(currency, amount as entered, rate in force, TJS and USD figures — §6 R2),
+`broughtBy` and `note` (both optional text), who entered it, soft delete.
+Row-level security as every office table; a fixture row in
+`tests/integration/fixtures.ts`.
+
+### 7.3 Decisions taken to build it
+
+- **F1. `/office` is Overview**; `/office/summary` and its export are
+  removed, not redirected — the sidebar was the only way in. The export
+  moves to `/office/export`. The group heading carries the link; the four
+  entries stay beneath it.
+- **F2. Its own permission, `office.funding`.** OWNER and ADMIN hold it
+  through EVERYTHING; OFFICE holds only the five `office:*`. Every funding
+  page, action and export asks for it, and Overview asks for it before it
+  reads a funding row — the block is absent from OFFICE's payload, not
+  hidden.
+- **F3. Spent is cash out, each on its own date.** Expenses on their date,
+  advances on the day given, salary payments on the day PAID (not the
+  month they are for). A salary payment is the Pay row's remaining — the
+  salary already less the month's advances — so the advance is counted
+  once. Salaries owed are not cash and are not spent.
+- **F4. Reserve = funded − spent, everything up to a date.** The block is
+  over everything entered (cash on hand); a month's reserve is through its
+  last day (clipped to the range); the closing row is the range's funded
+  and spent and the reserve at its end. Each currency is the stored
+  figures summed — USD at each entry's own rate, never re-converted.
+- **F5. Brought by is optional**, like Paid to on an expense: the brief
+  calls it free text and names no refusal.
+- **F6. The cash table is a table of its own** — Month, Funded, Spent,
+  Reserve — not three more columns on the Summary's, which is at six of
+  §7.1.7's nine. The Overview CSV is unchanged for every role; funding has
+  its own CSV.
+
+### 7.4 Acceptance
+
+- [ ] The heading opens `/office`; Summary is not an entry; OFFICE lands
+      on `/office`.
+- [ ] `tests/office-cash.test.ts`: reserve = funded − spent for the block
+      and for every month line and closing row over five ranges, in both
+      currencies; salary 1,000 with an advance of 300 paid at its
+      remaining 700 is 1,000 spent, the advance in its month and the
+      payment in the month it was paid.
+- [ ] OFFICE does not hold `office.funding`; every funding route asks for
+      it; §6.8 says refuse for OFFICE on each; the integration suite
+      refuses OFFICE's funding write.
+- [ ] EN and RU for every new word.
