@@ -263,8 +263,9 @@ describe('the routes come from the filesystem', () => {
     const pages = globPages('src/app')
     const exports = globExportRoutes('src/app')
     // Six since the Dushanbe office's three CSVs (§6.12, v11.68); five since
-    // the rework dropped Staff pay's (v11.72).
-    expect(exports.length).toBe(5)
+    // the rework dropped Staff pay's (v11.72); six again with Funding's
+    // (v11.73 — the Summary's moved to /office/export, still one).
+    expect(exports.length).toBe(6)
     expect(ROUTES.length).toBe(pages.length + exports.length)
   })
 
@@ -641,9 +642,10 @@ describe('the route matrix covers every protected page, and only those', () => {
     // `/loads/[id]/edit` (v11.60, 2026-11-26); 69 since the Dushanbe
     // office's three pages and three CSVs (§6.12, v11.68); 71 since its rework
     // (v11.72): Staff pay and its CSV out, Employees, an employee, Advances
-    // and Pay in. A pinned number so a page cannot appear or vanish without
-    // this line moving.
-    expect(protectedRoutes.length).toBe(71)
+    // and Pay in; 73 since Overview and the cash fund (v11.73): Summary and
+    // its CSV out, `/office`, `/office/export`, Funding and its CSV in. A
+    // pinned number so a page cannot appear or vanish without this line moving.
+    expect(protectedRoutes.length).toBe(73)
   })
 
   it.each(ROUTES.filter((route) => !PUBLIC.has(route)))(

@@ -214,6 +214,7 @@ model Organization {
   officeRates               OfficeRate[]
   officeSalaries            OfficeSalary[]
   officeAdvances            OfficeAdvance[]
+  officeFunding             OfficeFunding[]
   officeCustomTeams         OfficeCustomTeam[]
 }
 
@@ -439,6 +440,8 @@ model User {
   officeRatesSet            OfficeRate[]               @relation("OfficeRateSetBy")
   officeAdvancesEntered     OfficeAdvance[]            @relation("OfficeAdvanceEnteredBy")
   officeAdvancesDeleted     OfficeAdvance[]            @relation("OfficeAdvanceDeletedBy")
+  officeFundingEntered      OfficeFunding[]            @relation("OfficeFundingEnteredBy")
+  officeFundingDeleted      OfficeFunding[]            @relation("OfficeFundingDeletedBy")
   officeTeamsCreated        OfficeCustomTeam[]         @relation("OfficeCustomTeamCreatedBy")
 
   @@index([isActive])
@@ -4954,6 +4957,37 @@ model OfficeAdvance {
 
   @@index([organizationId, date])
   @@index([staffId])
+}
+
+/// Cash brought into the Dushanbe office (migration 82, brief §7; TMS §6.12
+/// v11.73). Read and written under `office.funding` — OWNER and ADMIN, never
+/// OFFICE. Reserve = funded − spent (src/lib/office-cash.ts).
+model OfficeFunding {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  date            DateTime       @db.Date
+  currency        OfficeCurrency @default(TJS)
+  amountMinor     Int
+  rateTjsPerUsd4  Int
+  amountTjsDirams Int
+  amountUsdCents  Int
+  /// Free text, optional (brief F5).
+  broughtBy       String?
+  note            String?
+
+  enteredByUserId String?
+  enteredBy       User?   @relation("OfficeFundingEnteredBy", fields: [enteredByUserId], references: [id], onDelete: SetNull)
+
+  deletedAt       DateTime?
+  deletedByUserId String?
+  deletedBy       User?     @relation("OfficeFundingDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId, date])
 }
 
 /// A team OWNER or ADMIN added in Settings → Dushanbe office (addendum 2,

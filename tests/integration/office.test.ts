@@ -7,6 +7,11 @@ import {
   addOfficeTeam,
   deleteOfficeAdvance,
   deleteOfficeExpense,
+  deleteOfficeFunding,
+  fundingList,
+  parseFundingForm,
+  readOfficeFunding,
+  saveOfficeFunding,
   expenseList,
   advanceList,
   officeSummary,
@@ -28,6 +33,7 @@ import {
   totalsOf,
 } from '@/lib/office'
 import { payMonthLine, payTotals } from '@/lib/office-pay'
+import { officeCash } from '@/lib/office-cash'
 import { dropOrganization, seedOrganization, type OrgFixture } from './fixtures'
 import type { PrismaClient } from '@/generated/prisma/client'
 
@@ -536,6 +542,131 @@ describe('row-level security', () => {
     expect(a.filter((row) => bIds.has(row.id))).toEqual([])
     const ratesB = await inOrg(orgB, (tx) => readOfficeRates(tx))
     expect(ratesB.map((rate) => rate.rateTjsPerUsd4)).toEqual([109_400])
+    // The cash fund too (migration 82): B's funding is B's fixture row only.
+    const fundingB = await inOrg(orgB, (tx) => readOfficeFunding(tx))
+    expect(fundingB.map((row) => row.id)).toEqual(orgB.ids.officeFunding)
+    const fundingA = await inOrg(orgA, (tx) => readOfficeFunding(tx))
+    const fundingBIds = new Set(fundingB.map((row) => row.id))
+    expect(fundingA.filter((row) => fundingBIds.has(row.id))).toEqual([])
+  })
+})
+
+describe('the cash fund (v11.73, migration 82)', () => {
+  const fundingInput = (fields: Record<string, string>) =>
+    ok(
+      parseFundingForm(
+        {
+          date: '12/10/2026',
+          amount: '5,470.00',
+          currency: 'TJS',
+          broughtBy: `Islom ${nonce}`,
+          note: '',
+          ...fields,
+        },
+        today,
+      ),
+    )
+
+  it('a funding row stores both figures at the rate in force, edits, and soft-deletes', async () => {
+    const saved = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeFunding(tx, actorOf(orgA), null, fundingInput({})),
+      ),
+    )
+    const row = await owner.officeFunding.findUniqueOrThrow({
+      where: { id: saved.id },
+    })
+    expect(row.amountTjsDirams).toBe(547_000)
+    expect(row.amountUsdCents).toBe(50_000)
+    expect(row.broughtBy).toBe(`Islom ${nonce}`)
+    expect(row.note).toBeNull()
+
+    ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeFunding(
+          tx,
+          actorOf(orgA),
+          saved.id,
+          fundingInput({ amount: '200', currency: 'USD', note: 'second' }),
+        ),
+      ),
+    )
+    const edited = await owner.officeFunding.findUniqueOrThrow({
+      where: { id: saved.id },
+    })
+    expect([
+      edited.currency,
+      edited.amountUsdCents,
+      edited.amountTjsDirams,
+    ]).toEqual(['USD', 20_000, 218_800])
+    expect(edited.note).toBe('second')
+
+    ok(
+      await inOrg(orgA, (tx) =>
+        deleteOfficeFunding(tx, actorOf(orgA), saved.id),
+      ),
+    )
+    const listed = await inOrg(orgA, (tx) => readOfficeFunding(tx))
+    expect(listed.map((r) => r.id)).not.toContain(saved.id)
+    const kept = await owner.officeFunding.findUniqueOrThrow({
+      where: { id: saved.id },
+    })
+    expect(kept.deletedAt).not.toBeNull()
+    expect(kept.deletedByUserId).toBe(orgA.userId)
+    // A deleted row is not edited back to life.
+    const again = await inOrg(orgA, (tx) =>
+      saveOfficeFunding(tx, actorOf(orgA), saved.id, fundingInput({})),
+    )
+    expect(again).toEqual({ ok: false, error: 'notFound' })
+  })
+
+  it('funded, spent and reserve agree with Postgres, live rows only', async () => {
+    ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeFunding(
+          tx,
+          actorOf(orgA),
+          null,
+          fundingInput({ amount: '10,000' }),
+        ),
+      ),
+    )
+    const books = await inOrg(orgA, async (tx) => ({
+      funding: await readOfficeFunding(tx),
+      expenses: await readOfficeExpenses(tx),
+      employees: await readOfficeEmployees(tx),
+    }))
+    const cash = officeCash(books, { from: '2026-01-01', to: '2026-12-31' })
+
+    // Postgres's own SUM over the live rows — shares nothing with officeCash.
+    const sum = async (table: string) => {
+      const rows = await owner.$queryRawUnsafe<
+        { tjs: bigint | null; usd: bigint | null }[]
+      >(
+        `SELECT SUM("amountTjsDirams") AS tjs, SUM("amountUsdCents") AS usd
+           FROM "${table}" WHERE "organizationId" = $1 AND "deletedAt" IS NULL`,
+        orgA.organizationId,
+      )
+      return { tjs: Number(rows[0]?.tjs ?? 0), usd: Number(rows[0]?.usd ?? 0) }
+    }
+    const funded = await sum('OfficeFunding')
+    const out = await Promise.all(
+      ['OfficeExpense', 'OfficeAdvance', 'OfficeStaffPayment'].map(sum),
+    )
+    const spent = {
+      tjs: out.reduce((a, b) => a + b.tjs, 0),
+      usd: out.reduce((a, b) => a + b.usd, 0),
+    }
+    expect(funded.tjs).toBeGreaterThan(0)
+    expect(spent.tjs).toBeGreaterThan(0)
+    expect(cash.overall.funded).toEqual(funded)
+    expect(cash.overall.spent).toEqual(spent)
+    expect(cash.overall.reserve).toEqual({
+      tjs: funded.tjs - spent.tjs,
+      usd: funded.usd - spent.usd,
+    })
+    // The list's filter over everything is every live row.
+    expect(fundingList(books.funding, {}).length).toBe(books.funding.length)
   })
 })
 

@@ -7,17 +7,20 @@ import {
   addOfficeTeam,
   deleteOfficeAdvance,
   deleteOfficeExpense,
+  deleteOfficeFunding,
   deleteOfficePayment,
   officeToday,
   parseAdvanceForm,
   parseEmployeeForm,
   parseExpenseForm,
+  parseFundingForm,
   parsePaymentForm,
   parseRateForm,
   parseTeamForm,
   saveOfficeAdvance,
   saveOfficeEmployee,
   saveOfficeExpense,
+  saveOfficeFunding,
   saveOfficePayment,
   setOfficeEmployeeActive,
   setOfficeRate,
@@ -88,6 +91,36 @@ export async function deleteExpenseAction(
     deleteOfficeExpense(tx, session, id),
   )
   return refused(result) ?? done(form, '/office/expenses')
+}
+
+/** The cash fund (v11.73): `office.funding` — OWNER and ADMIN, never OFFICE. */
+export async function saveFundingAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const parsed = parseFundingForm(fields(form))
+  if (!parsed.ok) return { error: parsed.error }
+  const id = idOf(form)
+  const result = await withCurrentOrg(
+    id === null ? 'create' : 'update',
+    'office.funding',
+    (tx, session) => saveOfficeFunding(tx, session, id, parsed.value),
+  )
+  return refused(result) ?? done(form, '/office/funding')
+}
+
+export async function deleteFundingAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const id = idOf(form)
+  if (id === null) return { error: 'notFound' }
+  const result = await withCurrentOrg(
+    'delete',
+    'office.funding',
+    (tx, session) => deleteOfficeFunding(tx, session, id),
+  )
+  return refused(result) ?? done(form, '/office/funding')
 }
 
 export async function saveAdvanceAction(

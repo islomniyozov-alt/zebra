@@ -994,6 +994,22 @@ export async function seedOrganization(
     }),
   )
   record(
+    'officeFunding',
+    await db.officeFunding.create({
+      data: {
+        organizationId,
+        date: new Date('2026-12-02T00:00:00.000Z'),
+        currency: 'USD',
+        amountMinor: 100_000,
+        rateTjsPerUsd4: 109_400,
+        amountTjsDirams: 1_094_000,
+        amountUsdCents: 100_000,
+        broughtBy: `Courier ${tag}`,
+        enteredByUserId: user.id,
+      },
+    }),
+  )
+  record(
     'officeCustomTeam',
     await db.officeCustomTeam.create({
       data: { organizationId, name: `Drivers' desk ${tag}` },

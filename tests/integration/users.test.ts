@@ -227,7 +227,7 @@ describe('an OFFICE member signs in with the temporary password', () => {
       if (!signedIn.ok) return
       expect(signedIn.role).toBe('OFFICE')
       expect(signedIn.context.organizationId).toBe(orgA.organizationId)
-      expect(landingFor(signedIn.role)).toBe('/office/expenses')
+      expect(landingFor(signedIn.role)).toBe('/office')
     })
   }
 })

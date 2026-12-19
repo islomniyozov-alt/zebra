@@ -14,12 +14,15 @@ export async function officeCsv(
   request: Request,
   name: string,
   build: (tx: TxClient, raw: RawParams) => Promise<string>,
+  // The cash fund's CSV asks `office.funding:export` (v11.73), which OFFICE
+  // does not hold; every other office CSV asks `office:export`.
+  resource: 'office' | 'office.funding' = 'office',
 ): Promise<Response> {
   const raw: RawParams = Object.fromEntries(new URL(request.url).searchParams)
   try {
     const body = await withCurrentOrg(
       'export',
-      'office',
+      resource,
       (tx) => build(tx, raw),
       { timeoutMs: 60_000 },
     )

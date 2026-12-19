@@ -45,7 +45,8 @@ describe('the owner’s sidebar', () => {
       // Reworked in v11.72 (brief §6).
       [
         'Dushanbe office',
-        ['Expenses', 'Employees', 'Advances', 'Pay', 'Summary'],
+        // v11.73: the heading opens Overview; Summary is no longer an entry.
+        ['Expenses', 'Employees', 'Advances', 'Pay'],
       ],
       ['Admin', ['Authorities', 'Settings', 'Audit']],
     ])
@@ -88,7 +89,6 @@ describe('the owner’s sidebar', () => {
         '/office/employees',
         '/office/advances',
         '/office/pay',
-        '/office/summary',
       ]),
     )
     expect(hrefs).toHaveLength(new Set(hrefs).size)

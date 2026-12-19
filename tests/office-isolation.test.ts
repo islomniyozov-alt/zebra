@@ -11,6 +11,7 @@ import {
   type AuthorizedSession,
 } from '@/lib/permissions'
 import { grantableRoles } from '@/lib/users'
+import { activeNavHref } from '@/lib/nav-active'
 import type { Role } from '@/generated/prisma/client'
 
 // ---------------------------------------------------------------------------
@@ -55,19 +56,33 @@ describe('the OFFICE role', () => {
   it('is offered the Dushanbe office group and only that', () => {
     const groups = navigationFor(session('OFFICE'))
     expect(groups.map((group) => group.key)).toEqual(['office'])
+    // v11.73: the heading is the link, to Overview; Summary is not an entry.
+    expect(groups[0]!.href).toBe('/office')
     expect(groups[0]!.items.map((item) => item.href)).toEqual([
       '/office/expenses',
       '/office/employees',
       '/office/advances',
       '/office/pay',
-      '/office/summary',
     ])
   })
 
-  it('lands on Expenses, and the dashboard sends it there', () => {
+  it('the heading is lit on Overview and on Funding; an entry lights itself', () => {
+    const [office] = navigationFor(session('OWNER')).filter(
+      (group) => group.key === 'office',
+    )
+    const hrefs = [office!.href!, ...office!.items.map((item) => item.href)]
+    expect(activeNavHref('/office', hrefs)).toBe('/office')
+    expect(activeNavHref('/office/funding', hrefs)).toBe('/office')
+    expect(activeNavHref('/office/expenses', hrefs)).toBe('/office/expenses')
+    expect(activeNavHref('/office/employees/abc', hrefs)).toBe(
+      '/office/employees',
+    )
+  })
+
+  it('lands on Overview, and the dashboard sends it there', () => {
     expect(landingFor('OFFICE')).toBe(OFFICE_HOME)
-    expect(OFFICE_HOME).toBe('/office/expenses')
-    expect(dashboardRedirectFor('OFFICE')).toBe('/office/expenses')
+    expect(OFFICE_HOME).toBe('/office')
+    expect(dashboardRedirectFor('OFFICE')).toBe('/office')
     // Nobody else is sent on: a driver keeps the 404 its column says.
     for (const role of ['OWNER', 'ACCOUNTING', 'DRIVER'] as const) {
       expect(dashboardRedirectFor(role), role).toBeNull()
@@ -79,6 +94,47 @@ describe('the OFFICE role', () => {
   it('is granted from /users by an OWNER or an ADMIN, like any role', () => {
     expect(grantableRoles('OWNER')).toContain('OFFICE')
     expect(grantableRoles('ADMIN')).toContain('OFFICE')
+  })
+})
+
+describe('the cash fund is OWNER and ADMIN only (v11.73)', () => {
+  it('OFFICE holds no office.funding permission; OWNER and ADMIN hold all five', () => {
+    const roles: Role[] = [
+      'OWNER',
+      'ADMIN',
+      'MANAGER',
+      'DISPATCHER',
+      'ACCOUNTING',
+      'DRIVER',
+      'OFFICE',
+    ]
+    for (const role of roles) {
+      const held = permissionsOf(session(role)).filter((p) =>
+        p.startsWith('office.funding:'),
+      )
+      if (role === 'OWNER' || role === 'ADMIN') {
+        expect(held, role).toEqual(
+          expect.arrayContaining(
+            ['read', 'create', 'update', 'delete', 'export'].map(
+              (action) => `office.funding:${action}`,
+            ),
+          ),
+        )
+      } else {
+        expect(held, role).toEqual([])
+      }
+    }
+    for (const action of [
+      'read',
+      'create',
+      'update',
+      'delete',
+      'export',
+    ] as const) {
+      expect(can(session('OFFICE'), action, 'office.funding'), action).toBe(
+        false,
+      )
+    }
   })
 })
 
@@ -159,7 +215,12 @@ const GUARD = /requirePermission\(|withCurrentOrg\(|currentUserCan\(|\bcan\(/
 
 /** What the source says OFFICE gets at this route. */
 function officeAnswerFromSource(route: Route): string {
-  if (route.route.startsWith('/office/')) return 'reach'
+  // The cash fund asks `office.funding`, which OFFICE does not hold (v11.73).
+  if (route.route.startsWith('/office/funding')) {
+    return /'office\.funding'/.test(route.source) ? 'refuse' : 'reach'
+  }
+  if (route.route === '/office' || route.route.startsWith('/office/'))
+    return 'reach'
   if (route.route === '/account') return 'reach'
   // The dashboard sends OFFICE on only if its source asks where to.
   if (route.route === '/dashboard') {
@@ -173,25 +234,58 @@ function officeAnswerFromSource(route: Route): string {
 }
 
 describe('every page and export route, read from the source', () => {
-  it('finds the eight office routes', () => {
+  it('finds the nine office routes', () => {
     expect(
       ROUTES.filter((route) => route.route.startsWith('/office'))
         .map((route) => route.route)
         .sort(),
     ).toEqual([
+      '/office',
       '/office/advances',
       '/office/employees',
       '/office/employees/[id]',
       '/office/expenses',
       '/office/expenses/export',
+      '/office/export',
+      '/office/funding',
+      '/office/funding/export',
       '/office/pay',
-      '/office/summary',
-      '/office/summary/export',
     ])
   })
 
+  it('each funding route asks for `office.funding`, and its CSV says so', () => {
+    const funding = ROUTES.filter((r) => r.route.startsWith('/office/funding'))
+    expect(funding.length).toBe(2)
+    for (const route of funding) {
+      expect(
+        /currentUserCan\('read', 'office\.funding'\)/.test(route.source) ||
+          /officeCsv\([\s\S]*'office\.funding',?\s*\)/.test(route.source),
+        route.file,
+      ).toBe(true)
+    }
+    // Overview reads the funding only behind the same permission.
+    const overview = ROUTES.find((r) => r.route === '/office')!
+    expect(overview.source).toMatch(
+      /withCurrentOrg\('read', 'office\.funding'[\s\S]*readOfficeFunding/,
+    )
+    // And the writes ask it too.
+    const actions = readFileSync(
+      join(APP, '(app)', 'office', 'actions.ts'),
+      'utf8',
+    )
+    for (const name of ['saveFundingAction', 'deleteFundingAction']) {
+      const body = actions.slice(actions.indexOf(`function ${name}`))
+      expect(body.slice(0, body.indexOf('\n}\n')), name).toMatch(
+        /'office\.funding'/,
+      )
+    }
+  })
+
   it('each office route asks for `office`', () => {
-    for (const route of ROUTES.filter((r) => r.route.startsWith('/office'))) {
+    for (const route of ROUTES.filter(
+      (r) =>
+        r.route.startsWith('/office') && !r.route.startsWith('/office/funding'),
+    )) {
       expect(
         /currentUserCan\('read', 'office'\)/.test(route.source) ||
           /officeCsv\(/.test(route.source),
@@ -203,7 +297,10 @@ describe('every page and export route, read from the source', () => {
       join(APP, '(app)', 'office', 'csv-response.ts'),
       'utf8',
     )
-    expect(helper).toMatch(/withCurrentOrg\(\s*'export',\s*'office'/)
+    // v11.73: the resource is the caller's, `office` unless it says
+    // `office.funding` — and nothing else may be passed.
+    expect(helper).toMatch(/withCurrentOrg\(\s*'export',\s*resource,/)
+    expect(helper).toMatch(/resource: 'office' \| 'office\.funding' = 'office'/)
   })
 
   it('every OTHER operator route asks for a permission, and never `office`', () => {
@@ -298,7 +395,7 @@ describe('the two books do not meet', () => {
     const readers = FILES.filter(
       ({ file, source }) =>
         !isOfficeFile(file) &&
-        /\.(officeExpense|officeStaff|officeStaffPayment|officeAdvance|officeSalary|officeRate|officeCustomTeam)\./.test(
+        /\.(officeExpense|officeStaff|officeStaffPayment|officeAdvance|officeSalary|officeRate|officeCustomTeam|officeFunding)\./.test(
           source,
         ),
     )

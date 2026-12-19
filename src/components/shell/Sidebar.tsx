@@ -37,6 +37,8 @@ export interface SidebarGroup {
   key: string
   /** `null` draws the group under no heading — Dashboard's. */
   label: string | null
+  /** The heading's own destination (the Dushanbe office's Overview, v11.73). */
+  href?: string
   items: readonly SidebarItem[]
 }
 
@@ -50,7 +52,10 @@ export function Sidebar({ groups, appName, navLabel }: SidebarProps) {
   const pathname = usePathname()
   const active = activeNavHref(
     pathname,
-    groups.flatMap((group) => group.items.map((item) => item.href)),
+    groups.flatMap((group) => [
+      ...(group.href ? [group.href] : []),
+      ...group.items.map((item) => item.href),
+    ]),
   )
 
   return (
@@ -72,7 +77,28 @@ export function Sidebar({ groups, appName, navLabel }: SidebarProps) {
       <div className="z-nav-scroll flex min-h-0 flex-1 flex-col gap-z3 overflow-y-auto py-z3">
         {groups.map((group) => (
           <div key={group.key} className="flex flex-col gap-[2px]">
-            {group.label ? (
+            {group.label && group.href ? (
+              // THE HEADING AS A LINK (v11.73): the heading's own look, lit
+              // like an entry — nav-ink and the leading accent bar — while
+              // its page, or a page under it no entry claims, is open.
+              <Link
+                href={group.href}
+                aria-current={group.href === active ? 'page' : undefined}
+                className={cx(
+                  'relative px-z4 pt-z2 pb-z1 text-xs font-medium uppercase tracking-[0.08em]',
+                  'transition-colors duration-120 ease-out hover:text-nav-ink',
+                  group.href === active ? 'text-nav-ink' : 'text-nav-ink-2',
+                )}
+              >
+                {group.href === active ? (
+                  <span
+                    aria-hidden
+                    className="absolute inset-y-0 start-0 w-[2px] bg-accent"
+                  />
+                ) : null}
+                {group.label}
+              </Link>
+            ) : group.label ? (
               <span className="px-z4 pt-z2 pb-z1 text-xs font-medium uppercase tracking-[0.08em] text-nav-ink-2">
                 {group.label}
               </span>

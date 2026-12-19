@@ -128,6 +128,12 @@ export const RESOURCES = [
   // keeps the two apart — a role that may read one must not thereby read the
   // other. One resource for the whole section: expenses, staff pay, summary.
   'office',
+  // THE CASH FUND (TMS §6.12 v11.73, owner's brief 2026-12-19): cash
+  // brought into the office, and the Cash block on Overview. OWNER and ADMIN
+  // hold it through EVERYTHING; OFFICE does not — the one part of the section
+  // the office's own role is refused. Its own name so that `office` can
+  // never grant it.
+  'office.funding',
   // Records
   'customer',
   'document',
@@ -582,6 +588,12 @@ export interface NavGroup {
   key: string
   /** `null` for the one group drawn under no heading — Dashboard's (§6.2). */
   labelKey: string | null
+  /**
+   * The heading's own destination, when the heading is a link (the Dushanbe
+   * office's, v11.73). Shown only while the group has an entry the session
+   * may open, and every such group's entries ask what its page asks.
+   */
+  href?: string
   items: NavItem[]
 }
 
@@ -769,12 +781,14 @@ export const NAVIGATION: readonly NavGroup[] = [
   {
     key: 'office',
     labelKey: 'nav.group.office',
+    // THE HEADING IS THE LINK, to Overview (v11.73). `office:read`, as the
+    // four entries under it ask.
+    href: '/office',
     items: [
       item('officeExpenses', '/office/expenses', 'office'),
       item('officeEmployees', '/office/employees', 'office'),
       item('officeAdvances', '/office/advances', 'office'),
       item('officePay', '/office/pay', 'office'),
-      item('officeSummary', '/office/summary', 'office'),
     ],
   },
   {
@@ -804,7 +818,7 @@ export const NAVIGATION: readonly NavGroup[] = [
 ]
 
 /** Where an OFFICE member's day starts (TMS §6.12, brief D8). */
-export const OFFICE_HOME = '/office/expenses'
+export const OFFICE_HOME = '/office'
 
 /**
  * THE FIRST SCREEN AFTER SIGN-IN, by role — the one place that decides it.

@@ -7,11 +7,12 @@ import {
   summaryCsv,
   summaryRange,
 } from '@/lib/office'
-import { officeCsv } from '../../csv-response'
+import { officeCsv } from '../csv-response'
 
-// GET /office/summary/export — the Summary's range, both currencies.
+// GET /office/export — Overview's range, both currencies (v11.73: was
+// /office/summary/export). Unchanged for every role: the cash is not in it.
 export async function GET(request: Request): Promise<Response> {
-  return officeCsv(request, 'summary', async (tx, raw) => {
+  return officeCsv(request, 'overview', async (tx, raw) => {
     const expenses = await readOfficeExpenses(tx)
     const employees = await readOfficeEmployees(tx)
     const rates = await readOfficeRates(tx)

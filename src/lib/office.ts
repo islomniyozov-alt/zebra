@@ -179,6 +179,16 @@ export interface OfficePaymentRow extends StoredAmounts {
   createdAt: Date
 }
 
+/** Cash brought into the office (brief §7, migration 82). `office.funding` only. */
+export interface OfficeFundingRow extends StoredAmounts {
+  id: string
+  date: Date
+  broughtBy: string | null
+  note: string | null
+  enteredByName: string | null
+  createdAt: Date
+}
+
 /** An employee with everything their months are computed from. */
 export interface OfficeEmployee extends EmployeeBook {
   name: string
@@ -211,6 +221,32 @@ export async function readOfficeExpenses(
       category: true,
       description: true,
       paidTo: true,
+      ...amountColumns,
+      createdAt: true,
+      enteredBy: { select: { name: true } },
+    },
+  })
+  return rows.map(({ enteredBy, ...row }) => ({
+    ...row,
+    enteredByName: enteredBy?.name ?? null,
+  }))
+}
+
+/**
+ * Every live funding row, newest first. One statement. The caller holds
+ * `office.funding:read` — OWNER and ADMIN — and nothing else calls it.
+ */
+export async function readOfficeFunding(
+  tx: TxClient,
+): Promise<OfficeFundingRow[]> {
+  const rows = await tx.officeFunding.findMany({
+    where: liveOfficeRow,
+    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+    select: {
+      id: true,
+      date: true,
+      broughtBy: true,
+      note: true,
       ...amountColumns,
       createdAt: true,
       enteredBy: { select: { name: true } },
@@ -387,6 +423,32 @@ export const officeAdvanceShape: ListShape<OfficeAdvanceRow> = {
   },
   defaultSort: 'date',
   defaultDir: 'desc',
+}
+
+export const officeFundingShape: ListShape<OfficeFundingRow> = {
+  searchText: (row) => `${row.broughtBy ?? ''} ${row.note ?? ''}`,
+  dateOf: (row) => row.date,
+  sorts: {
+    date: dateSort,
+    amount: (row) => row.amountMinor,
+    tjs: (row) => row.amountTjsDirams,
+    rate: (row) => row.rateTjsPerUsd4,
+    usd: (row) => row.amountUsdCents,
+    broughtBy: (row) => row.broughtBy,
+    note: (row) => row.note,
+    enteredBy: (row) => row.enteredByName,
+  },
+  defaultSort: 'date',
+  defaultDir: 'desc',
+}
+
+/** THE Funding filter: range and search — then sorted. Page and CSV both. */
+export function fundingList(
+  rows: readonly OfficeFundingRow[],
+  raw: RawParams,
+): OfficeFundingRow[] {
+  const params = officeRangeParams(raw)
+  return applyList(rows, readListParams(params), officeFundingShape, params)
 }
 
 /**
@@ -767,6 +829,33 @@ export function parsePaymentForm(
   return { ok: true, value: { ...advance.value, payMonth } }
 }
 
+export interface FundingInput extends EnteredAmount {
+  date: string
+  broughtBy: string | null
+  note: string | null
+}
+
+export function parseFundingForm(
+  fields: Fields,
+  today: Date = new Date(),
+): FormResult<FundingInput> {
+  const date = parseDate(text(fields, 'date'), today)
+  if (!date.ok) return date
+  const amount = parseEntered(fields)
+  if (!amount.ok) return amount
+  const broughtBy = text(fields, 'broughtBy')
+  const note = text(fields, 'note')
+  return {
+    ok: true,
+    value: {
+      date: date.value,
+      broughtBy: broughtBy === '' ? null : broughtBy,
+      note: note === '' ? null : note,
+      ...amount.value,
+    },
+  }
+}
+
 export interface EmployeeInput {
   name: string
   teamKey: string
@@ -902,6 +991,64 @@ export async function deleteOfficeExpense(
   })
   if (!live) return { ok: false, error: 'notFound' }
   await tx.officeExpense.update({
+    where: { id },
+    data: { deletedAt: new Date(), deletedByUserId: actor.userId },
+  })
+  return { ok: true, value: live }
+}
+
+/**
+ * Add funding (`id` null) or change a live row, at the rate on its date
+ * (brief §7). The caller's transaction holds `office.funding`.
+ */
+export async function saveOfficeFunding(
+  tx: TxClient,
+  actor: Actor,
+  id: string | null,
+  input: FundingInput,
+): Promise<FormResult<{ id: string }>> {
+  if (id !== null) {
+    const live = await tx.officeFunding.findFirst({
+      where: { id, ...liveOfficeRow },
+      select: { id: true },
+    })
+    if (!live) return { ok: false, error: 'notFound' }
+  }
+  const amounts = await amountsOn(tx, input.date, input)
+  if (!amounts.ok) return amounts
+  const data = {
+    date: utcMidnight(input.date),
+    broughtBy: input.broughtBy,
+    note: input.note,
+    ...amounts.value,
+  }
+  if (id === null) {
+    const created = await tx.officeFunding.create({
+      data: {
+        ...data,
+        organizationId: actor.organizationId,
+        enteredByUserId: actor.userId,
+      },
+      select: { id: true },
+    })
+    return { ok: true, value: created }
+  }
+  await tx.officeFunding.update({ where: { id }, data })
+  return { ok: true, value: { id } }
+}
+
+/** Soft-delete a live funding row: it leaves the list, the CSV and the cash. */
+export async function deleteOfficeFunding(
+  tx: TxClient,
+  actor: Actor,
+  id: string,
+): Promise<FormResult<{ id: string }>> {
+  const live = await tx.officeFunding.findFirst({
+    where: { id, ...liveOfficeRow },
+    select: { id: true },
+  })
+  if (!live) return { ok: false, error: 'notFound' }
+  await tx.officeFunding.update({
     where: { id },
     data: { deletedAt: new Date(), deletedByUserId: actor.userId },
   })
@@ -1202,6 +1349,33 @@ export function expensesCsv(rows: readonly OfficeExpenseRow[]): string {
       csvMinor(row.amountTjsDirams),
       rateCell(row.rateTjsPerUsd4),
       csvMinor(row.amountUsdCents),
+      row.enteredByName,
+    ]),
+  )
+}
+
+export function fundingCsv(rows: readonly OfficeFundingRow[]): string {
+  return toCsv(
+    [
+      'date',
+      'currency',
+      'amount',
+      'amount_tjs',
+      'rate_tjs_per_usd',
+      'amount_usd',
+      'brought_by',
+      'note',
+      'entered_by',
+    ],
+    rows.map((row) => [
+      csvDay(row.date),
+      row.currency,
+      csvMinor(row.amountMinor),
+      csvMinor(row.amountTjsDirams),
+      rateCell(row.rateTjsPerUsd4),
+      csvMinor(row.amountUsdCents),
+      row.broughtBy,
+      row.note,
       row.enteredByName,
     ]),
   )

@@ -20,10 +20,12 @@ import {
   addTeamAction,
   deleteAdvanceAction,
   deleteExpenseAction,
+  deleteFundingAction,
   deletePaymentAction,
   saveAdvanceAction,
   saveEmployeeAction,
   saveExpenseAction,
+  saveFundingAction,
   savePaymentAction,
   setEmployeeActiveAction,
   setRateAction,
@@ -291,6 +293,83 @@ export function ExpenseForm({
   )
 }
 
+export interface FundingValues {
+  id: string | null
+  date: string
+  broughtBy: string
+  note: string
+  amount: string
+  currency: OfficeCurrencyCode
+}
+
+/** Cash brought into the office (v11.73, brief §7). OWNER and ADMIN. */
+export function FundingForm({
+  title,
+  values,
+  rates,
+  words,
+  extra,
+  errors,
+  back,
+  cancelHref,
+  locale,
+}: {
+  title: string
+  values: FundingValues
+  rates: readonly RateStep[]
+  words: FormWords
+  extra: { broughtBy: string; note: string }
+  errors: Record<string, string>
+  back: string
+  cancelHref: string
+  locale: string
+}) {
+  const [state, action, pending] = useActionState(saveFundingAction, INITIAL)
+  const [date, setDate] = useState(values.date)
+  return (
+    <form action={action} className={PANEL} aria-label={title}>
+      <h2 className="text-md font-semibold text-ink">{title}</h2>
+      <input type="hidden" name="id" value={values.id ?? ''} />
+      <input type="hidden" name="back" value={back} />
+      <div className={GRID}>
+        <DateField
+          id="office-funding-date"
+          words={words}
+          value={date}
+          onChange={setDate}
+        />
+        <Input
+          id="office-funding-brought-by"
+          label={extra.broughtBy}
+          name="broughtBy"
+          defaultValue={values.broughtBy}
+          maxLength={200}
+        />
+        <Input
+          id="office-funding-note"
+          label={extra.note}
+          name="note"
+          defaultValue={values.note}
+          maxLength={500}
+        />
+      </div>
+      <div className={GRID}>
+        <AmountFields
+          idPrefix="office-funding"
+          words={words}
+          rates={rates}
+          date={date}
+          amount={values.amount}
+          currency={values.currency}
+          locale={locale}
+        />
+        <Actions words={words} pending={pending} cancelHref={cancelHref} />
+      </div>
+      <ErrorLine state={state} errors={errors} />
+    </form>
+  )
+}
+
 /** A cash advance (brief §6 R5). New only: a wrong one is deleted (R9). */
 export function AdvanceForm({
   title,
@@ -516,6 +595,7 @@ const DELETES = {
   expense: deleteExpenseAction,
   advance: deleteAdvanceAction,
   payment: deletePaymentAction,
+  funding: deleteFundingAction,
 } as const
 
 /** Delete, asked once (§6.12). Soft: the row leaves every list and total. */
