@@ -52,6 +52,7 @@ export interface CountGroup {
   ready: boolean
   upcoming: boolean
   unpaid: boolean
+  needsCrew: boolean
   n: number
 }
 
@@ -60,6 +61,7 @@ export function inTab(g: CountGroup, tab: string | undefined): boolean {
   if (!isLoadTab(tab)) return true
   if (tab === 'upcoming') return g.upcoming
   if (tab === 'unpaid') return g.unpaid
+  if (tab === 'needsCrew') return g.needsCrew
   return !g.cancelled && (TAB_STATUSES[tab] as readonly string[]).includes(g.op)
 }
 
@@ -142,6 +144,8 @@ const NOT_CLOSED = Prisma.sql`l."billingStatus" <> 'CLOSED_IN_DATATRUCK'`
 const NOT_CANCELLED = Prisma.sql`l."isCancelled" = false`
 const QUEUE = Prisma.sql`${NOT_CLOSED} AND ${NOT_CANCELLED}`
 const NO_SEAT = Prisma.sql`(l."driverId" IS NULL OR l."truckId" IS NULL)`
+/** `needsCrewWhere` (load-tabs.ts) in SQL. */
+const NEEDS_CREW_SQL = Prisma.sql`(${QUEUE} AND ${NO_SEAT})`
 
 /**
  * The zone a stop is dated in: its state's, else its authority's. Generated
@@ -233,6 +237,7 @@ function tabSql(params: LoadListParams, ctx: ViewContext): Prisma.Sql {
   if (!isLoadTab(tab)) return Prisma.sql`true`
   if (tab === 'upcoming') return VIEW_SQL.upcoming(ctx)
   if (tab === 'unpaid') return VIEW_SQL.unpaid(ctx)
+  if (tab === 'needsCrew') return NEEDS_CREW_SQL
   return Prisma.sql`(${NOT_CANCELLED} AND l."operationalStatus"::text = ANY(${[
     ...TAB_STATUSES[tab],
   ]}::text[]))`
@@ -358,6 +363,7 @@ export interface CountGroupRow {
   ready: boolean
   upcoming: boolean
   unpaid: boolean
+  needs_crew: boolean
   n: number
 }
 
@@ -401,11 +407,12 @@ export function loadCountGroupsSql(
       COALESCE(${READY_SQL}, false) AS ready,
       COALESCE(${VIEW_SQL.upcoming(ctx)}, false) AS upcoming,
       COALESCE(${VIEW_SQL.unpaid(ctx)}, false) AS unpaid,
+      COALESCE(${NEEDS_CREW_SQL}, false) AS needs_crew,
       COUNT(*)::int AS n
     FROM "Load" l
     JOIN "Company" c ON c."id" = l."companyId"
     WHERE ${baseSql(params, companyScopes, ctx)}
-    GROUP BY 1, 2, 3, 4, 5, 6, 7
+    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
   `
 }
 
@@ -433,6 +440,7 @@ export function countGroupsFrom(rows: readonly CountGroupRow[]): CountGroup[] {
     ready: row.ready,
     upcoming: row.upcoming,
     unpaid: row.unpaid,
+    needsCrew: row.needs_crew,
     n: Number(row.n),
   }))
 }

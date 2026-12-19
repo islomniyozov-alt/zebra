@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { isLoadTab } from '@/lib/load-tabs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -221,10 +222,15 @@ describe('the loads list resolves the view it is given', () => {
     )
     expect(loadHrefs.length).toBeGreaterThan(0)
     for (const query of loadHrefs) {
+      // A named view, optionally on a named tab (v11.76: Finished with no
+      // driver opens Needs crew narrowed to its own view) — names both.
       expect(query, `/loads?${query} is not a named view`).toMatch(
-        /^view=[A-Za-z]+$/,
+        /^(tab=[A-Za-z]+&)?view=[A-Za-z]+$/,
       )
-      expect(isLoadViewName(query.slice('view='.length))).toBe(true)
+      const search = new URLSearchParams(query)
+      expect(isLoadViewName(search.get('view') ?? '')).toBe(true)
+      const tab = search.get('tab')
+      if (tab !== null) expect(isLoadTab(tab), tab).toBe(true)
     }
   })
 })

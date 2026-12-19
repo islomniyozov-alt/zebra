@@ -74,9 +74,9 @@ export interface TripsImportLabels {
   summary: string
   crewTripCount: string
   crewClosest: string
-  crewNoClose: string
+  /** "{n} names stay unseated — their loads go to … Needs crew" (v11.76). */
+  crewUnseated: string
   crewUseThis: string
-  crewLeave: string
   crewDriver: string
   crewTruck: string
   unresolvedCount: string
@@ -115,13 +115,19 @@ export function TripsImportForm({
 
   const plan = dismissed ? null : state.plan
   const done = state.created !== null
+  // A CLOSE MATCH IS A ROW; THE REST IS A COUNT (§7.15 part 3).
+  const toCheck = plan?.crewGroups.filter((g) => g.suggestions.length > 0) ?? []
+  const unseated =
+    plan?.crewGroups.filter((g) => g.suggestions.length === 0) ?? []
 
-  // USE THIS AND LEAVE UNSEATED (TMS §7.15 part 2). The choice is saved, then
-  // the SAME file is read again with no signature — a preview, never a write —
-  // so what the person sees next already seats from the alias.
+  // USE THIS (TMS §7.15 part 2). The choice is saved, then the SAME file is
+  // read again with no signature — a preview, never a write — so what the
+  // person sees next already seats from the alias. LEAVE UNSEATED IS THE
+  // DEFAULT (part 3, v11.76): there is no button for it; a value nobody
+  // chooses for imports with the seat empty and is crewed from Needs crew.
   const [choosing, startChoosing] = useTransition()
   const [aliasError, setAliasError] = useState<string | null>(null)
-  const choose = (group: CrewGroupView, targetId: string | null) =>
+  const choose = (group: CrewGroupView, targetId: string) =>
     startChoosing(async () => {
       const data = new FormData()
       data.set('column', group.column)
@@ -262,7 +268,7 @@ export function TripsImportForm({
             {labels.summary
               .replace('{trips}', String(plan.tripCount))
               .replace('{seated}', String(plan.crewSeatedCount))
-              .replace('{names}', String(plan.crewGroups.length))}
+              .replace('{names}', String(toCheck.length))}
           </p>
 
           <p className="text-sm text-ink-2">
@@ -358,7 +364,7 @@ export function TripsImportForm({
            *
            * NOT AN ERROR AND NOT A REFUSAL OF THE IMPORT. The freight still
            * books; the seat stays empty and is named here. */}
-          {plan.crewGroups.length > 0 ? (
+          {toCheck.length > 0 ? (
             <div className="flex flex-col gap-z2 rounded-card border border-border bg-surface-2 p-z3">
               <p className="text-sm font-medium text-ink">
                 {labels.crewRefusalsTitle}
@@ -366,7 +372,7 @@ export function TripsImportForm({
               {/* ONE ROW PER DISTINCT VALUE (TMS §7.15 part 2), most trips
                * first. Was one line per trip — 198 for 26 values. */}
               <ul className="flex flex-col divide-y divide-border">
-                {plan.crewGroups.map((group) => (
+                {toCheck.map((group) => (
                   <li
                     key={`${group.column}|${group.value}`}
                     data-crew-group
@@ -385,41 +391,27 @@ export function TripsImportForm({
                     </span>
                     <span className="text-xs text-ink-2">{group.why}</span>
                     <span className="ms-auto flex flex-wrap items-center gap-z2">
-                      {group.suggestions.length === 0 ? (
-                        <span className="text-xs text-ink-3">
-                          {labels.crewNoClose}
-                        </span>
-                      ) : (
-                        group.suggestions.map((target) => (
-                          <span
-                            key={target.id}
-                            className="flex items-center gap-z1"
-                          >
-                            <span className="text-xs text-ink-3">
-                              {labels.crewClosest}:
-                            </span>
-                            <span className="text-sm text-ink">
-                              {target.label}
-                            </span>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              disabled={choosing || pending}
-                              onClick={() => choose(group, target.id)}
-                            >
-                              {labels.crewUseThis}
-                            </Button>
+                      {group.suggestions.map((target) => (
+                        <span
+                          key={target.id}
+                          className="flex items-center gap-z1"
+                        >
+                          <span className="text-xs text-ink-3">
+                            {labels.crewClosest}:
                           </span>
-                        ))
-                      )}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={choosing || pending}
-                        onClick={() => choose(group, null)}
-                      >
-                        {labels.crewLeave}
-                      </Button>
+                          <span className="text-sm text-ink">
+                            {target.label}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={choosing || pending}
+                            onClick={() => choose(group, target.id)}
+                          >
+                            {labels.crewUseThis}
+                          </Button>
+                        </span>
+                      ))}
                     </span>
                   </li>
                 ))}
@@ -430,6 +422,37 @@ export function TripsImportForm({
                 </p>
               ) : null}
             </div>
+          ) : null}
+
+          {/* THE REST STAYS UNSEATED, AND THAT IS NOT A QUESTION (§7.15 part
+           * 3). A count with Show, value and trip count — the import goes
+           * ahead and the loads land in All loads → Needs crew. */}
+          {unseated.length > 0 ? (
+            <details className="text-sm text-ink-2" data-crew-unseated>
+              <summary className="cursor-pointer">
+                {labels.crewUnseated.replace('{n}', String(unseated.length))}{' '}
+                <span className="text-accent">{labels.show}</span>
+              </summary>
+              <ul className="mt-z1 flex flex-col gap-z1">
+                {unseated.map((group) => (
+                  <li
+                    key={`${group.column}|${group.value}`}
+                    className="flex flex-wrap items-center gap-x-z3 text-xs"
+                  >
+                    <span className="w-16 text-ink-3">
+                      {group.column === 'driver'
+                        ? labels.crewDriver
+                        : labels.crewTruck}
+                    </span>
+                    <span className="font-mono text-ink">{group.value}</span>
+                    <span className="tabular-nums text-ink-3">
+                      {labels.crewTripCount.replace('{n}', String(group.trips))}
+                    </span>
+                    <span className="text-ink-2">{group.why}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           ) : null}
 
           {/* UNRESOLVED CODES ARE NOT AN ERROR. The stop is still written,

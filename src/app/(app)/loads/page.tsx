@@ -16,6 +16,8 @@ import { readLoadListParams } from '@/lib/load-list'
 import { LOADS_GRID, readLoadListData } from '@/lib/load-list-page'
 import { documentsLabel } from '@/lib/load-list-rows'
 import { isLoadTab, LOAD_TABS } from '@/lib/load-tabs'
+import { readNeedsCrewExtras } from '@/lib/needs-crew'
+import { NeedsCrewTable } from './NeedsCrewTable'
 import { renderDateOnly } from '@/lib/stop-time'
 import { DENSITIES } from '@/lib/preferences'
 import {
@@ -137,6 +139,7 @@ export default async function LoadsPage({
     currentUserCan('read', 'trailer'),
     currentUserCan('create', 'document'),
   ])
+  const mayAssignCrew = await currentUserCan('update', 'load')
 
   // TWO CALLS THROUGH THE TENANT READER, NO TRANSACTION (§6.7 v11.10): the
   // authorities, preferences and labels, then the rows, warnings and chips
@@ -274,6 +277,26 @@ export default async function LoadsPage({
     return next.size > 0 ? `/loads?${next}` : '/loads'
   }
 
+  // NEEDS CREW (§6.7 v11.76): its own table, and three reads of its own —
+  // the page's loads' seats and file crew, the drivers, the trucks — on this
+  // tab only. Every other tab costs what it cost.
+  const crew =
+    activeTab === 'needsCrew'
+      ? await withCurrentOrg('read', 'load', (tx) =>
+          readNeedsCrewExtras(
+            tx,
+            rows.map((row) => row.id),
+            t('needsCrew.inactive'),
+          ),
+        )
+      : null
+  const statusWords = Object.fromEntries(
+    [...ALL_OPERATIONAL, 'ASSIGNED' as const].map((word) => [
+      word,
+      t(loadStatusWordKey(word)),
+    ]),
+  )
+
   const headers = loadColumnHeaders(t)
   const typeahead = (which: 'broker' | 'driver') => ({
     label: t(`loads.filter.${which}`),
@@ -408,84 +431,125 @@ export default async function LoadsPage({
         />
       </div>
 
-      <LoadsTable
-        rows={rows}
-        // §6.3 as amended: the company column exists only where there is more
-        // than one authority to tell apart.
-        showCompanyColumn={companyCount > 1}
-        // §7.1.7 as amended 2026-11-16: twelve on this list.
-        columnCap={gridColumnCap('loads.loads')}
-        visible={visibleLoadColumns}
-        mayOpen={{
-          customer: mayOpenCustomer,
-          driver: mayOpenDriver,
-          truck: mayOpenTruck,
-          trailer: mayOpenTrailer,
-        }}
-        statusLabels={Object.fromEntries(
-          [...ALL_OPERATIONAL, 'ASSIGNED' as const].map((word) => [
-            word,
-            t(loadStatusWordKey(word)),
-          ]),
-        )}
-        billingLabels={Object.fromEntries(
-          ALL_BILLING.map((status) => [status, t(billingLabelKey(status))]),
-        )}
-        expandLabels={{
-          expand: t('loads.expand'),
-          collapse: t('loads.collapse'),
-          stops: t('loads.detail.stops'),
-          notes: t('loads.detail.notes'),
-          notesNone: t('loads.detail.notesNone'),
-          notesLoading: t('loads.detail.notesLoading'),
-          notesFailed: t('loads.detail.notesFailed'),
-          warnings: t('loads.detail.warnings'),
-          warningsNone: t('loads.detail.warningsNone'),
-          stopTypes: {
-            PICKUP: t('loads.stopType.PICKUP'),
-            DELIVERY: t('loads.stopType.DELIVERY'),
-            INTERMEDIATE: t('loads.stopType.INTERMEDIATE'),
-          },
-          warningNames: warningLabels(t),
-        }}
-        menuLabels={{
-          menu: t('loads.menu'),
-          open: t('loads.menu.open'),
-          copy: t('loads.copyNumber'),
-          copied: t('loads.copiedNumber'),
-          copyFailed: t('loads.copyFailed'),
-          attachPod: t('loads.menu.attachPod'),
-        }}
-        labels={{
-          caption: t('loads.title'),
-          warnings: t('warning.column'),
-          warningCount: t('warning.count'),
-          warningClear: t('warning.clear'),
-          warningNames: warningLabels(t),
-          load: t('loads.column.load'),
-          reference: t('loads.column.reference'),
-          company: t('loads.column.company'),
-          customer: t('loads.column.customer'),
-          driver: t('loads.column.driver'),
-          pickup: t('loads.column.pickup'),
-          delivery: t('loads.column.delivery'),
-          deliveryDate: t('loads.column.deliveryDate'),
-          truck: t('loads.column.truck'),
-          trailer: t('loads.column.trailer'),
-          documents: t('loads.column.documents'),
-          status: t('loads.column.status'),
-          billing: t('loads.column.billing'),
-          rate: t('loads.column.rate'),
-          copy: t('loads.copyNumber'),
-          copied: t('loads.copiedNumber'),
-          copyFailed: t('loads.copyFailed'),
-          emptyTitle: t('loads.empty.title'),
-          emptyBody: t('loads.empty.body'),
-          emptyFilteredTitle: t('loads.emptyFiltered.title'),
-          emptyFilteredBody: t('loads.emptyFiltered.body'),
-          clearFilters: t('loads.filter.clear'),
-        }}
-      />
+      {crew !== null ? (
+        <NeedsCrewTable
+          rows={rows.map((row) => {
+            const seats = crew.loads[row.id]
+            return {
+              id: row.id,
+              loadNumber: row.loadNumber,
+              reference: row.reference,
+              operationalStatus: row.operationalStatus,
+              statusWord: statusWords[row.statusWord] ?? row.statusWord,
+              deliveryDate: row.deliveryDate,
+              driver: seats?.hasDriver ? (row.drivers[0]?.name ?? '—') : null,
+              truck: seats?.hasTruck ? row.truck : null,
+              fileDrivers: seats?.relayDriverNames ?? [],
+              fileTractors: seats?.relayTractors ?? [],
+            }
+          })}
+          drivers={crew.drivers}
+          trucks={crew.trucks}
+          mayAssign={mayAssignCrew}
+          labels={{
+            caption: t('loads.tab.needsCrew'),
+            load: t('loads.column.load'),
+            reference: t('loads.column.reference'),
+            status: t('loads.column.status'),
+            deliveryDate: t('loads.column.deliveryDate'),
+            fromFile: t('needsCrew.fromFile'),
+            driver: t('needsCrew.driver'),
+            truck: t('needsCrew.truck'),
+            leaveAsIs: t('needsCrew.leaveAsIs'),
+            assign: t('needsCrew.assign'),
+            assignSelected: t('needsCrew.assignSelected'),
+            selected: t('needsCrew.selected'),
+            select: t('needsCrew.select'),
+            warnings: t('needsCrew.warnings'),
+            emptyTitle: t('needsCrew.empty.title'),
+            emptyBody: t('needsCrew.empty.body'),
+          }}
+        />
+      ) : (
+        <LoadsTable
+          rows={rows}
+          // §6.3 as amended: the company column exists only where there is more
+          // than one authority to tell apart.
+          showCompanyColumn={companyCount > 1}
+          // §7.1.7 as amended 2026-11-16: twelve on this list.
+          columnCap={gridColumnCap('loads.loads')}
+          visible={visibleLoadColumns}
+          mayOpen={{
+            customer: mayOpenCustomer,
+            driver: mayOpenDriver,
+            truck: mayOpenTruck,
+            trailer: mayOpenTrailer,
+          }}
+          statusLabels={Object.fromEntries(
+            [...ALL_OPERATIONAL, 'ASSIGNED' as const].map((word) => [
+              word,
+              t(loadStatusWordKey(word)),
+            ]),
+          )}
+          billingLabels={Object.fromEntries(
+            ALL_BILLING.map((status) => [status, t(billingLabelKey(status))]),
+          )}
+          expandLabels={{
+            expand: t('loads.expand'),
+            collapse: t('loads.collapse'),
+            stops: t('loads.detail.stops'),
+            notes: t('loads.detail.notes'),
+            notesNone: t('loads.detail.notesNone'),
+            notesLoading: t('loads.detail.notesLoading'),
+            notesFailed: t('loads.detail.notesFailed'),
+            warnings: t('loads.detail.warnings'),
+            warningsNone: t('loads.detail.warningsNone'),
+            stopTypes: {
+              PICKUP: t('loads.stopType.PICKUP'),
+              DELIVERY: t('loads.stopType.DELIVERY'),
+              INTERMEDIATE: t('loads.stopType.INTERMEDIATE'),
+            },
+            warningNames: warningLabels(t),
+          }}
+          menuLabels={{
+            menu: t('loads.menu'),
+            open: t('loads.menu.open'),
+            copy: t('loads.copyNumber'),
+            copied: t('loads.copiedNumber'),
+            copyFailed: t('loads.copyFailed'),
+            attachPod: t('loads.menu.attachPod'),
+          }}
+          labels={{
+            caption: t('loads.title'),
+            warnings: t('warning.column'),
+            warningCount: t('warning.count'),
+            warningClear: t('warning.clear'),
+            warningNames: warningLabels(t),
+            load: t('loads.column.load'),
+            reference: t('loads.column.reference'),
+            company: t('loads.column.company'),
+            customer: t('loads.column.customer'),
+            driver: t('loads.column.driver'),
+            pickup: t('loads.column.pickup'),
+            delivery: t('loads.column.delivery'),
+            deliveryDate: t('loads.column.deliveryDate'),
+            truck: t('loads.column.truck'),
+            trailer: t('loads.column.trailer'),
+            documents: t('loads.column.documents'),
+            status: t('loads.column.status'),
+            billing: t('loads.column.billing'),
+            rate: t('loads.column.rate'),
+            copy: t('loads.copyNumber'),
+            copied: t('loads.copiedNumber'),
+            copyFailed: t('loads.copyFailed'),
+            emptyTitle: t('loads.empty.title'),
+            emptyBody: t('loads.empty.body'),
+            emptyFilteredTitle: t('loads.emptyFiltered.title'),
+            emptyFilteredBody: t('loads.emptyFiltered.body'),
+            clearFilters: t('loads.filter.clear'),
+          }}
+        />
+      )}
 
       {/* ── THE PAGER ────────────────────────────────────────────────────
        *

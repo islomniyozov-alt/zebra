@@ -262,6 +262,10 @@ describe('a booked trip lands with what it was given', () => {
     expect(load.driverId).toBeNull()
     expect(load.truckId).toBeNull()
     expect(load.trailerId).toBeNull()
+    // …but the names stay on the load as the file wrote them, so All loads →
+    // Needs crew can remember them when a person seats it (TMS §6.7 v11.76).
+    expect(load.relayDriverNames).toEqual(['A DRIVER'])
+    expect(load.relayTractors).toEqual(['ZP1'])
   })
 })
 

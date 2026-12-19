@@ -225,7 +225,7 @@ describe('the permission', () => {
 
 describe('the crew on the preview (TMS §7.15 part 2, v11.71)', () => {
   // 198 lines for 26 values on the December export. What replaced the dump.
-  it('opens with the summary line: trips, crew seated, names to resolve', () => {
+  it('opens with the summary line: trips, crew seated, close matches to check', () => {
     const form = codeOf(FORM)
     expect(form).toContain('data-trips-summary')
     const line = translator('en')('trips.summary')
@@ -235,15 +235,23 @@ describe('the crew on the preview (TMS §7.15 part 2, v11.71)', () => {
         expect(text).toContain(slot)
       }
     }
-    expect(line).toContain('names to resolve')
+    // v11.76: the last number is the rows in the list — close matches only.
+    expect(line).toContain('close matches to check')
+    expect(form).toContain(".replace('{names}', String(toCheck.length))")
   })
 
-  it('draws one row per distinct value, with Use this and Leave unseated', () => {
+  it('draws one row per value with a close match, Use this only (v11.76)', () => {
     const form = codeOf(FORM)
     expect(form).toContain('data-crew-group')
-    expect(form).toContain('plan.crewGroups.map(')
+    expect(form).toContain('toCheck.map(')
+    expect(form).toMatch(/toCheck\s*=[\s\S]{0,80}suggestions\.length > 0/)
     expect(form).toContain('labels.crewUseThis')
-    expect(form).toContain('labels.crewLeave')
+    // LEAVE UNSEATED IS THE DEFAULT: no button, no label, no null choice.
+    expect(form).not.toContain('crewLeave')
+    expect(form).not.toMatch(/choose\(group, null\)/)
+    // The rest is a count behind Show.
+    expect(form).toMatch(/<details[^>]*data-crew-unseated/)
+    expect(form).toMatch(/unseated\s*=[\s\S]{0,80}suggestions\.length === 0/)
     // The per-trip dump is gone, not hidden.
     expect(form).not.toMatch(/plan\.crewRefusals|state\.crewRefusals/)
   })

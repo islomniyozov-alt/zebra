@@ -601,24 +601,49 @@ async function seatCrew(
   crew: TripCrew | null,
   existing: { hasDriver: boolean; hasTruck: boolean },
 ): Promise<string | null> {
-  if (crew === null) return null
-  if (!stageSeatsCrew(trip.stage)) return null
-
   const seats: { driverId?: string; truckId?: string } = {}
-  if (!existing.hasDriver && crew.driverId !== null) {
-    seats.driverId = crew.driverId
+  if (crew !== null && stageSeatsCrew(trip.stage)) {
+    if (!existing.hasDriver && crew.driverId !== null) {
+      seats.driverId = crew.driverId
+    }
+    if (!existing.hasTruck && crew.truckId !== null) {
+      seats.truckId = crew.truckId
+    }
   }
-  if (!existing.hasTruck && crew.truckId !== null) {
-    seats.truckId = crew.truckId
+  // THE FILE'S CREW, AS IT NAMED IT (TMS §6.7 v11.76, migration 84), on every
+  // load the import books or fills in, seated or not — in the SAME statement
+  // as the seats, so it costs no round trip of its own. All loads → Needs
+  // crew reads it to remember the name a person seats there.
+  const file = fileCrewOf(trip)
+  const data = {
+    ...seats,
+    ...(file.relayDriverNames.length + file.relayTractors.length > 0
+      ? file
+      : {}),
   }
   // A `data: {}` update is a round trip that says nothing and still stamps the
   // row as changed for anything watching it.
-  if (Object.keys(seats).length === 0) return null
+  if (Object.keys(data).length === 0) return null
 
-  await tx.load.update({ where: { id: loadId }, data: seats })
+  await tx.load.update({ where: { id: loadId }, data })
+  if (Object.keys(seats).length === 0) return null
   return [seats.driverId ? 'driver' : null, seats.truckId ? 'truck' : null]
     .filter(Boolean)
     .join(' and ')
+}
+
+/** The file's distinct driver names and tractor values, blanks dropped. */
+export function fileCrewOf(trip: {
+  driverNames: readonly string[]
+  tractorIds: readonly string[]
+}): { relayDriverNames: string[]; relayTractors: string[] } {
+  const clean = (values: readonly string[]) => [
+    ...new Set(values.map((value) => value.trim()).filter((v) => v !== '')),
+  ]
+  return {
+    relayDriverNames: clean(trip.driverNames),
+    relayTractors: clean(trip.tractorIds),
+  }
 }
 
 /** Where a landing put the load, and whether the file gave it no date to use. */

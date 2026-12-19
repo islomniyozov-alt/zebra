@@ -177,10 +177,10 @@ const ACTIONS: ActionSpec[] = [
     // an amount for exactly this reason — see `amountCents`.
     key: 'unassignedFinished',
     resource: 'load',
-    // The loads list, narrowed to the status they are all sitting at. It does
-    // not filter on assignment — that would be a query parameter invented for
-    // one dashboard row — so this lands on a short list a human can scan.
-    href: '/loads?view=unassignedFinished',
+    // ALL LOADS → NEEDS CREW, NARROWED TO THIS ROW'S OWN SET (TMS §6.7
+    // v11.76): the tab is where the seats are filled and the names
+    // remembered, and `view=` keeps the list the same number as the count.
+    href: '/loads?tab=needsCrew&view=unassignedFinished',
     // DANGER, not warning. The scale on this dashboard is "danger for money
     // going stale"; a driver not being paid for finished work is exactly that,
     // and it goes stale silently rather than aging into a report.

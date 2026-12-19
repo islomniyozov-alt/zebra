@@ -1,5 +1,6 @@
 import type { LoadOperationalStatus, Prisma } from '@/generated/prisma/client'
 import { unpaidWhere, upcomingWhere, type ViewContext } from './load-views'
+import { NOT_CLOSED_HISTORY } from './billing-status'
 
 // ---------------------------------------------------------------------------
 // THE LOADS LIST'S SIX TABS (TMS-DESIGN-SYSTEM.md §6.7, the second pass,
@@ -20,6 +21,9 @@ export const LOAD_TABS = [
   'inTransit',
   'delivered',
   'unpaid',
+  // v11.76 (owner's brief 2026-12-19): no driver or no truck. Where a trip
+  // the Relay import left unseated is crewed afterwards.
+  'needsCrew',
 ] as const
 
 export type LoadTab = (typeof LOAD_TABS)[number]
@@ -39,6 +43,20 @@ export const TAB_STATUSES = {
   delivered: ['DELIVERED', 'POD_RECEIVED'],
 } as const satisfies Record<string, readonly LoadOperationalStatus[]>
 
+/**
+ * NEEDS CREW (TMS §6.7 v11.76): no driver or no truck, whatever the status —
+ * not deleted, not cancelled, not closed history. The grouped count restates
+ * it in SQL (`load-list-counts.ts`, `NO_SEAT` under `QUEUE`).
+ */
+export function needsCrewWhere(): Prisma.LoadWhereInput {
+  return {
+    ...NOT_CLOSED_HISTORY,
+    deletedAt: null,
+    isCancelled: false,
+    OR: [{ driverId: null }, { truckId: null }],
+  }
+}
+
 /** A tab's rows. An absent or unknown tab narrows nothing: All loads. */
 export function tabWhere(
   tab: string | undefined,
@@ -47,6 +65,7 @@ export function tabWhere(
   if (!isLoadTab(tab)) return {}
   if (tab === 'upcoming') return upcomingWhere(ctx)
   if (tab === 'unpaid') return unpaidWhere()
+  if (tab === 'needsCrew') return needsCrewWhere()
   return {
     isCancelled: false,
     operationalStatus: { in: [...TAB_STATUSES[tab]] },

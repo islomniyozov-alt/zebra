@@ -1623,6 +1623,14 @@ model Load {
   /// across a fleet, this becomes a table and the migration is a backfill.
   tags String[] @default([])
 
+  /// THE RELAY TRIPS FILE'S CREW, as it named it (migration 84; TMS §6.7
+  /// v11.76, §7.15 part 3): the distinct Driver Name values and Tractor
+  /// Vehicle ID values of the trip, written by the trips import on every load
+  /// it books or fills in. Read by All loads → Needs crew, which saves an
+  /// alias when exactly one value names the seat it fills.
+  relayDriverNames String[] @default([])
+  relayTractors    String[] @default([])
+
   deletedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
