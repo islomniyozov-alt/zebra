@@ -2031,7 +2031,9 @@ v11.78:_
 - **The One-time tab is renamed "Additions & deductions".** It has two
   forms, **Add addition** and **Add deduction**, on any Unposted statement,
   including one just unposted. An addition is money to the driver (Bonus,
-  Reimbursement, Detention, Layover, Other), stored as a positive charge; a
+  Detention, Layover, Other), stored as a positive charge and printed as a
+  line; not Reimbursement, which the engine folds into its own summary row
+  with no line of its own, so an addition of that type could not be seen; a
   deduction is money off (Insurance, Ifta, Admin Fee, Tolls, Other). The
   draft is recomputed, so the totals and Net pay move at once. The PDF
   already prints positive lines as their own section, under Datatruck's own
