@@ -507,3 +507,123 @@ Row-level security as every office table; a fixture row in
       it; §6.8 says refuse for OFFICE on each; the integration suite
       refuses OFFICE's funding write.
 - [ ] EN and RU for every new word.
+
+## 8. One item, one page, two tabs (owner's brief, 2026-12-20, after `777483a`)
+
+_TMS-DESIGN-SYSTEM.md v11.77 carries the screen (§6.12) and the routes
+(§6.8)._
+
+### 8.1 Scope (the owner's words, numbered as given)
+
+1. **Sidebar:** ONE item, "Dushanbe office". The sub-items Expenses,
+   Employees, Advances, Pay and Funding are removed. One page with two
+   tabs.
+2. **Tab 1 "Cash book" (default).**
+   - Top: three totals — Cash in, Spent, Cash left — in TJS with USD
+     under, for the chosen range (default all time; the Date filter as
+     elsewhere).
+   - One button "Add record" → a single form with Type: Cash in / Expense
+     / Advance / Salary payment. The fields change with the type (Cash in:
+     brought by, note; Expense: category, description, paid to; Advance:
+     employee, note; Salary payment: employee, month, note). Every type:
+     date, amount + TJS/USD dropdown.
+   - One ledger table of all records newest first: date, type, who/what,
+     category or employee, amount, running "cash left". Filters: type
+     chips, employee, category, search. Edit / delete on the row. Export
+     CSV.
+   - Office role sees Expense / Advance / Salary payment and the Spent
+     total but NOT Cash in rows, and not the Cash in / Cash left totals.
+3. **Tab 2 "Employees":** the list (name, team, title, salary, active,
+   balance) with Add employee; opening one shows the ledger (advances,
+   payments, months) and this month's salary − advances − paid =
+   remaining, with "Record payment". No separate Pay page — the month view
+   lives there.
+4. Data model unchanged (same tables; a migration only if a view needs
+   it). Keep every existing guard.
+
+### 8.2 The data (migration 85)
+
+`OfficeStaff.title` — optional text, the employee's title ("Dispatcher",
+"Night updater"). The only change: §8.1.3 names a column the table did not
+have. Nullable and additive, so no writer has to set it and no default is
+removed.
+
+### 8.3 Decisions taken to build it
+
+- **G1. One route.** `/office` is the page; `?tab=employees` is the second
+  tab; an employee opens at `/office/employees/[id]` as before. Expenses,
+  Advances, Pay, Funding and the employee list at `/office/employees` are
+  removed — not redirected, as F1 did for `/office/summary`: the sidebar
+  was the only way in. `/office/export` is the Cash book's CSV; the
+  Expenses and Funding exports are removed.
+- **G2. The four types are the four tables.** Cash in is `OfficeFunding`,
+  Expense `OfficeExpense`, Advance `OfficeAdvance`, Salary payment
+  `OfficeStaffPayment`. "Add record" posts to the one action for its type;
+  every rule those writes had — the rate in force on the date, an advance
+  only to an active employee, a payment FOR a month whatever its date —
+  stands unchanged.
+- **G3. Cash in stays `office.funding`** (F2). OFFICE's Cash book never
+  reads a funding row: no Cash-in rows, no Cash in chip, no Cash in or
+  Cash left total and no Cash left column in its payload or its CSV — not
+  hidden, absent. OFFICE's Type select has three types.
+- **G4. Spent is F3's**: expenses, advances and salary payments, each on
+  its own date (a payment on the day PAID). An advance later deducted from
+  salary is counted once.
+- **G5. Cash left = Cash in − Spent over the range**, so the three totals
+  always add up on screen. Over all time — the default — it is the cash on
+  hand. The totals follow the range only; a type, employee, category or
+  search filter narrows the table, not the totals.
+- **G6. The running Cash left** on a row is the cash on hand after that
+  record: everything in less everything out, over EVERY live record in date
+  order and then entry order — not over the filtered set, so a filter
+  never changes a row's figure. TJS with USD under, each the stored
+  figures summed.
+- **G7. Who / what and Category or employee.** Cash in: brought by, then
+  the note · —. Expense: the description, then paid to · the category.
+  Advance: the note · the employee. Salary payment: "for YYYY-MM", then the
+  note · the employee. The Amount column is the amount as entered with its
+  currency, the other currency's stored figure under it.
+- **G8. Advances and salary payments become editable.** §6 R9 had "a wrong
+  one is deleted"; the owner now asks for Edit on every row. Editing
+  re-reads the rate in force on the (new) date. The active-employee rule
+  is asked of a new advance and of an advance moved to another employee,
+  not of an edit that keeps its employee — a leaver's old advance can be
+  corrected.
+- **G9. The employee page carries the month.** `?month=YYYY-MM`, this
+  month by default, with the months either side: Salary, Advances,
+  Carry-in, Net, Paid, Remaining, and Settled at 0 — `employeeMonth`, the
+  line the Pay page read. "Record payment" opens the form there, prefilled
+  with the remaining amount, for that month. The ledger and the entries
+  follow, as before.
+- **G10. Overview's month tables are retired** with Overview: the
+  brief asks for one page with two tabs and names neither. Every figure
+  they showed is still in the books (§6 R7's salaries owed is the
+  employees' ledgers). Flagged in §8.5.
+- **G11. Filters.** Date From – To with the presets (§7.4.1), type chips
+  (one or several), an employee select, a category select, and the search
+  bar (§7.4) over who/what, the employee's name and the amounts. 50 rows a
+  page, newest first. Export is the filtered set, every page.
+
+### 8.4 Acceptance
+
+- [ ] The sidebar shows one Dushanbe office item; none of the five
+      sub-items; it opens `/office`, lit there and on an employee.
+- [ ] `tests/office-cash.test.ts`: Cash left = Cash in − Spent for the
+      totals over five ranges in both currencies; each row's running Cash
+      left equals everything in less everything out through it, whatever
+      the filter; an advance deducted from salary is spent once.
+- [ ] One predicate: the page and the CSV both read `cashBookList`;
+      agreement test with both sides > 0.
+- [ ] OFFICE: no funding read on `/office` or `/office/export` (source
+      walk), no Cash-in row or total in its payload (integration), its
+      Cash-in write refused.
+- [ ] The removed routes are gone from the source and from §6.8.
+- [ ] Advance and salary payment edit: integration, both refusals kept.
+- [ ] EN and RU for every new word.
+
+### 8.5 Flags
+
+- **The monthly Summary is retired (G10).** The owner asked for it twice
+  (§1.5, §6 R7). If it is still wanted, it is a third tab, not a page.
+- **R9 is reversed (G8)**: advances and payments are edited, not only
+  deleted.
