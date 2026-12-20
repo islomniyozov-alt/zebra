@@ -60,9 +60,18 @@ describe('the bar', () => {
   })
 
   it.each(LIST_SEARCH_PAGES)('%s renders the one bar', (page) => {
-    const text = pageSource(page)
-    expect(text).toContain('<ListSearch')
-    expect(text).toContain("label={t('search.label')}")
+    // A page whose tabs are components beside it (the Dushanbe office,
+    // v11.77) carries the bar in EACH tab; any other page, in its page.tsx.
+    const dir = join('src', 'app', '(app)', page)
+    const tabs = readdirSync(dir).filter((name) => /Tab\.tsx$/.test(name))
+    const texts =
+      tabs.length > 0
+        ? tabs.map((name) => source(join(dir, name)))
+        : [pageSource(page)]
+    for (const text of texts) {
+      expect(text).toContain('<ListSearch')
+      expect(text).toContain("label={t('search.label')}")
+    }
   })
 
   it('and no page keeps a search of its own inside a filter row', () => {

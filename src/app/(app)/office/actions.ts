@@ -5,22 +5,17 @@ import { redirect } from 'next/navigation'
 import { withCurrentOrg } from '@/lib/auth-context'
 import {
   addOfficeTeam,
-  deleteOfficeAdvance,
-  deleteOfficeExpense,
-  deleteOfficeFunding,
-  deleteOfficePayment,
+  cashKindResource,
+  deleteCashRecord,
+  isCashKind,
   officeToday,
-  parseAdvanceForm,
+  parseCashRecord,
   parseEmployeeForm,
-  parseExpenseForm,
-  parseFundingForm,
   parsePaymentForm,
   parseRateForm,
   parseTeamForm,
-  saveOfficeAdvance,
+  saveCashRecord,
   saveOfficeEmployee,
-  saveOfficeExpense,
-  saveOfficeFunding,
   saveOfficePayment,
   setOfficeEmployeeActive,
   setOfficeRate,
@@ -66,87 +61,43 @@ function refused(result: FormResult<unknown>): OfficeFormState | null {
   return result.ok ? null : { error: result.error }
 }
 
-export async function saveExpenseAction(
+/**
+ * "Add record" and Edit on the Cash book (v11.77, brief §8 G2): the form's
+ * Type picks the table, and the write asks that type's permission — Cash in
+ * `office.funding` (OWNER, ADMIN), the rest `office`.
+ */
+export async function saveRecordAction(
   _previous: OfficeFormState,
   form: FormData,
 ): Promise<OfficeFormState> {
-  const parsed = parseExpenseForm(fields(form))
+  const parsed = parseCashRecord(fields(form))
   if (!parsed.ok) return { error: parsed.error }
   const id = idOf(form)
   const result = await withCurrentOrg(
     id === null ? 'create' : 'update',
-    'office',
-    (tx, session) => saveOfficeExpense(tx, session, id, parsed.value),
+    cashKindResource(parsed.value.kind),
+    (tx, session) => saveCashRecord(tx, session, id, parsed.value),
   )
-  return refused(result) ?? done(form, '/office/expenses')
+  return refused(result) ?? done(form, '/office')
 }
 
-export async function deleteExpenseAction(
+/** Delete on a Cash book or employee row: soft, under the type's permission. */
+export async function deleteRecordAction(
   _previous: OfficeFormState,
   form: FormData,
 ): Promise<OfficeFormState> {
   const id = idOf(form)
-  if (id === null) return { error: 'notFound' }
-  const result = await withCurrentOrg('delete', 'office', (tx, session) =>
-    deleteOfficeExpense(tx, session, id),
-  )
-  return refused(result) ?? done(form, '/office/expenses')
-}
-
-/** The cash fund (v11.73): `office.funding` — OWNER and ADMIN, never OFFICE. */
-export async function saveFundingAction(
-  _previous: OfficeFormState,
-  form: FormData,
-): Promise<OfficeFormState> {
-  const parsed = parseFundingForm(fields(form))
-  if (!parsed.ok) return { error: parsed.error }
-  const id = idOf(form)
-  const result = await withCurrentOrg(
-    id === null ? 'create' : 'update',
-    'office.funding',
-    (tx, session) => saveOfficeFunding(tx, session, id, parsed.value),
-  )
-  return refused(result) ?? done(form, '/office/funding')
-}
-
-export async function deleteFundingAction(
-  _previous: OfficeFormState,
-  form: FormData,
-): Promise<OfficeFormState> {
-  const id = idOf(form)
-  if (id === null) return { error: 'notFound' }
+  const kind = form.get('type')
+  if (id === null || !isCashKind(kind)) return { error: 'notFound' }
   const result = await withCurrentOrg(
     'delete',
-    'office.funding',
-    (tx, session) => deleteOfficeFunding(tx, session, id),
+    cashKindResource(kind),
+    (tx, session) => deleteCashRecord(tx, session, kind, id),
   )
-  return refused(result) ?? done(form, '/office/funding')
+  return refused(result) ?? done(form, '/office')
 }
 
-export async function saveAdvanceAction(
-  _previous: OfficeFormState,
-  form: FormData,
-): Promise<OfficeFormState> {
-  const parsed = parseAdvanceForm(fields(form))
-  if (!parsed.ok) return { error: parsed.error }
-  const result = await withCurrentOrg('create', 'office', (tx, session) =>
-    saveOfficeAdvance(tx, session, parsed.value),
-  )
-  return refused(result) ?? done(form, '/office/advances')
-}
-
-export async function deleteAdvanceAction(
-  _previous: OfficeFormState,
-  form: FormData,
-): Promise<OfficeFormState> {
-  const id = idOf(form)
-  if (id === null) return { error: 'notFound' }
-  const result = await withCurrentOrg('delete', 'office', (tx, session) =>
-    deleteOfficeAdvance(tx, session, id),
-  )
-  return refused(result) ?? done(form, '/office/advances')
-}
-
+/** Record payment on an employee's month (v11.77, brief §8 G9). */
 export async function savePaymentAction(
   _previous: OfficeFormState,
   form: FormData,
@@ -154,21 +105,9 @@ export async function savePaymentAction(
   const parsed = parsePaymentForm(fields(form))
   if (!parsed.ok) return { error: parsed.error }
   const result = await withCurrentOrg('create', 'office', (tx, session) =>
-    saveOfficePayment(tx, session, parsed.value),
+    saveOfficePayment(tx, session, null, parsed.value),
   )
-  return refused(result) ?? done(form, '/office/pay')
-}
-
-export async function deletePaymentAction(
-  _previous: OfficeFormState,
-  form: FormData,
-): Promise<OfficeFormState> {
-  const id = idOf(form)
-  if (id === null) return { error: 'notFound' }
-  const result = await withCurrentOrg('delete', 'office', (tx, session) =>
-    deleteOfficePayment(tx, session, id),
-  )
-  return refused(result) ?? done(form, '/office/pay')
+  return refused(result) ?? done(form, '/office')
 }
 
 export async function saveEmployeeAction(
@@ -184,7 +123,7 @@ export async function saveEmployeeAction(
     'office',
     (tx, session) => saveOfficeEmployee(tx, session, id, parsed.value, today),
   )
-  return refused(result) ?? done(form, '/office/employees')
+  return refused(result) ?? done(form, '/office?tab=employees')
 }
 
 export async function setEmployeeActiveAction(
@@ -198,7 +137,7 @@ export async function setEmployeeActiveAction(
   const result = await withCurrentOrg('update', 'office', (tx, session) =>
     setOfficeEmployeeActive(tx, session, id, active, today),
   )
-  return refused(result) ?? done(form, '/office/employees')
+  return refused(result) ?? done(form, '/office?tab=employees')
 }
 
 /** Settings → Dushanbe office: the rate. OWNER and ADMIN only (R1). */

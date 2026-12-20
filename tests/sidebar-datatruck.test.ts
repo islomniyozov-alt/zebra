@@ -42,12 +42,9 @@ describe('the owner’s sidebar', () => {
       ['Maintenance', ['Work Orders']],
       ['HR Management', ['Drivers', 'Users']],
       // §6.12, v11.68 — after HR, before Admin.
-      // Reworked in v11.72 (brief §6).
-      [
-        'Dushanbe office',
-        // v11.73: the heading opens Overview; Summary is no longer an entry.
-        ['Expenses', 'Employees', 'Advances', 'Pay'],
-      ],
+      // Reworked in v11.72 (brief §6). v11.77: ONE item under no heading —
+      // the page's two tabs are the rest.
+      [null, ['Dushanbe office']],
       ['Admin', ['Authorities', 'Settings', 'Audit']],
     ])
   })
@@ -84,11 +81,8 @@ describe('the owner’s sidebar', () => {
         '/safety/dqf',
         '/safety/inspections',
         '/receivables/factoring',
-        // The Dushanbe office (§6.12, v11.68).
-        '/office/expenses',
-        '/office/employees',
-        '/office/advances',
-        '/office/pay',
+        // The Dushanbe office (§6.12, v11.68; one item since v11.77).
+        '/office',
       ]),
     )
     expect(hrefs).toHaveLength(new Set(hrefs).size)

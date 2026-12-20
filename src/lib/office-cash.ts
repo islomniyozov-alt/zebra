@@ -1,20 +1,50 @@
-import type { DateRange } from './date-range'
-import { monthsIn } from './office'
-import { monthFirst, monthLast } from './office-pay'
+import type {
+  OfficeCurrency,
+  OfficeExpenseCategory,
+} from '@/generated/prisma/client'
+import {
+  applyList,
+  csvDay,
+  readListParams,
+  toCsv,
+  type ListShape,
+  type RawParams,
+} from './list-view'
+import { csvMinor } from './office-money'
+import { monthKey } from './office-pay'
+import {
+  isCashKind,
+  isOfficeCategory,
+  officeRangeParams,
+  type CashKind,
+  rateCell,
+  type OfficeEmployee,
+  type OfficeExpenseRow,
+  type OfficeFundingRow,
+} from './office'
 
 // ---------------------------------------------------------------------------
-// THE DUSHANBE OFFICE'S CASH (TMS §6.12 v11.73, owner's brief 2026-12-19).
+// THE DUSHANBE OFFICE'S CASH BOOK (TMS §6.12 v11.77; DUSHANBE-OFFICE-BRIEF.md
+// §8). One ledger of every record — Cash in, Expense, Advance, Salary payment
+// — each the row of its own table, newest first.
 //
-// Funded is the cash brought in; spent is the cash that left, EACH ON ITS OWN
-// DATE: an expense on its date, an advance on the day it was given, a salary
-// payment on the day it was paid — not the month it is for. A salary payment
-// is already net of the month's advances (office-pay.ts, `remaining`), so an
-// advance later deducted from salary is counted once, as the advance.
-// Salaries owed are not cash and are not here.
+// SPENT is cash out, each on its OWN date (§7 F3): an expense on its date, an
+// advance on the day it was given, a salary payment on the day PAID — not the
+// month it is for. A salary payment is already net of the month's advances
+// (office-pay.ts, `remaining`), so an advance later deducted from salary is
+// counted once, as the advance. Salaries owed are not cash and are not here.
 //
-// RESERVE = FUNDED − SPENT, everything up to a date. `cashMovements` is the
-// one place a row becomes a movement; `officeCash` sums them and nothing
-// else does (tests/office-cash.test.ts holds the identity for every range).
+// ONE PREDICATE PER BEHAVIOUR. `flowOf` is the one place a record is in
+// or out. `cashBookRows` is the one place a running Cash left is computed —
+// over EVERY live record, so a filter never changes a row's figure (G6).
+// `cashBookList` is the one filter, which the page and the CSV both call.
+// `cashBookTotals` is the one sum, over the range only (G5): Cash left =
+// Cash in − Spent, so the three figures add up on screen.
+//
+// CASH IN IS `office.funding` (§7 F2, §8 G3). The caller passes `funding:
+// null` when the session does not hold it — OFFICE — and then no Cash-in row,
+// no Cash in or Cash left total and no running Cash left exist in what this
+// module returns. Absent, not hidden.
 // ---------------------------------------------------------------------------
 
 export interface CashTotals {
@@ -22,133 +52,297 @@ export interface CashTotals {
   usd: number
 }
 
-/** One movement of cash: in (funding) or out (everything spent). */
-export interface CashMovement {
-  /** `YYYY-MM-DD`. */
-  day: string
-  direction: 'in' | 'out'
+/** THE flow of a record: Cash in is in, everything else is spent. */
+export const flowOf = (kind: CashKind): 'in' | 'out' =>
+  kind === 'in' ? 'in' : 'out'
+
+/** One record of the cash book. */
+export interface CashBookRow {
+  /** `kind:id` — unique across the four tables. */
+  key: string
+  id: string
+  kind: CashKind
+  date: Date
+  createdAt: Date
+  staffId: string | null
+  staffName: string | null
+  category: OfficeExpenseCategory | null
+  description: string | null
+  paidTo: string | null
+  broughtBy: string | null
+  note: string | null
+  /** A salary payment's month, `YYYY-MM`. */
+  payMonth: string | null
+  currency: OfficeCurrency
+  amountMinor: number
+  rateTjsPerUsd4: number
   amountTjsDirams: number
   amountUsdCents: number
+  enteredByName: string | null
+  /** The cash on hand after this record; null where funding is not read. */
+  cashLeft: CashTotals | null
 }
 
-interface Stored {
-  amountTjsDirams: number
-  amountUsdCents: number
+/** What the cash book is built from — the LIVE rows, as the readers give them. */
+export interface CashBookSource {
+  /** Null when the session does not hold `office.funding` (OFFICE). */
+  funding: readonly OfficeFundingRow[] | null
+  expenses: readonly OfficeExpenseRow[]
+  employees: readonly OfficeEmployee[]
 }
 
-/** What the cash is computed from — the LIVE rows, as the readers give them. */
-export interface CashBooks {
-  funding: readonly (Stored & { date: Date })[]
-  expenses: readonly (Stored & { date: Date })[]
-  employees: readonly {
-    advances: readonly (Stored & { date: Date })[]
-    /** `date` is the day paid; `payMonth` is NOT read here. */
-    payments: readonly (Stored & { date: Date })[]
-  }[]
-}
+const blank = {
+  staffId: null,
+  staffName: null,
+  category: null,
+  description: null,
+  paidTo: null,
+  broughtBy: null,
+  note: null,
+  payMonth: null,
+  cashLeft: null,
+} as const
 
-const day = (date: Date): string => date.toISOString().slice(0, 10)
+/** Date, then entry, then the type and id so two records never tie. */
+const orderKey = (row: CashBookRow): string =>
+  `${row.date.toISOString()}|${row.createdAt.toISOString()}|${row.kind}|${row.id}`
 
-/** THE rows as movements. Every figure here is a stored one. */
-export function cashMovements(books: CashBooks): CashMovement[] {
-  const move =
-    (direction: 'in' | 'out') =>
-    (row: Stored & { date: Date }): CashMovement => ({
-      day: day(row.date),
-      direction,
-      amountTjsDirams: row.amountTjsDirams,
-      amountUsdCents: row.amountUsdCents,
-    })
-  return [
-    ...books.funding.map(move('in')),
-    ...books.expenses.map(move('out')),
-    ...books.employees.flatMap((employee) => [
-      ...employee.advances.map(move('out')),
-      ...employee.payments.map(move('out')),
+/**
+ * THE cash book's records, newest first, each with the cash on hand after it
+ * when the funding was read (G6): everything in less everything out, through
+ * that record, in date order and then entry order.
+ */
+export function cashBookRows(source: CashBookSource): CashBookRow[] {
+  const rows: CashBookRow[] = [
+    ...(source.funding ?? []).map(
+      (row): CashBookRow => ({
+        ...blank,
+        key: `in:${row.id}`,
+        id: row.id,
+        kind: 'in',
+        date: row.date,
+        createdAt: row.createdAt,
+        broughtBy: row.broughtBy,
+        note: row.note,
+        currency: row.currency,
+        amountMinor: row.amountMinor,
+        rateTjsPerUsd4: row.rateTjsPerUsd4,
+        amountTjsDirams: row.amountTjsDirams,
+        amountUsdCents: row.amountUsdCents,
+        enteredByName: row.enteredByName,
+      }),
+    ),
+    ...source.expenses.map(
+      (row): CashBookRow => ({
+        ...blank,
+        key: `expense:${row.id}`,
+        id: row.id,
+        kind: 'expense',
+        date: row.date,
+        createdAt: row.createdAt,
+        category: row.category,
+        description: row.description,
+        paidTo: row.paidTo,
+        currency: row.currency,
+        amountMinor: row.amountMinor,
+        rateTjsPerUsd4: row.rateTjsPerUsd4,
+        amountTjsDirams: row.amountTjsDirams,
+        amountUsdCents: row.amountUsdCents,
+        enteredByName: row.enteredByName,
+      }),
+    ),
+    ...source.employees.flatMap((employee) => [
+      ...employee.advances.map(
+        (row): CashBookRow => ({
+          ...blank,
+          key: `advance:${row.id}`,
+          id: row.id,
+          kind: 'advance',
+          date: row.date,
+          createdAt: row.createdAt,
+          staffId: employee.id,
+          staffName: employee.name,
+          note: row.note,
+          currency: row.currency,
+          amountMinor: row.amountMinor,
+          rateTjsPerUsd4: row.rateTjsPerUsd4,
+          amountTjsDirams: row.amountTjsDirams,
+          amountUsdCents: row.amountUsdCents,
+          enteredByName: row.enteredByName,
+        }),
+      ),
+      ...employee.payments.map(
+        (row): CashBookRow => ({
+          ...blank,
+          key: `salary:${row.id}`,
+          id: row.id,
+          kind: 'salary',
+          date: row.date,
+          createdAt: row.createdAt,
+          staffId: employee.id,
+          staffName: employee.name,
+          note: row.note,
+          payMonth: monthKey(row.payMonth),
+          currency: row.currency,
+          amountMinor: row.amountMinor,
+          rateTjsPerUsd4: row.rateTjsPerUsd4,
+          amountTjsDirams: row.amountTjsDirams,
+          amountUsdCents: row.amountUsdCents,
+          enteredByName: row.enteredByName,
+        }),
+      ),
     ]),
   ]
-}
-
-export interface CashFigures {
-  funded: CashTotals
-  spent: CashTotals
-  /** funded − spent. */
-  reserve: CashTotals
-}
-
-const zero = (): CashTotals => ({ tjs: 0, usd: 0 })
-
-/** Funded, spent and reserve over the movements `keep` lets through. */
-function figures(
-  movements: readonly CashMovement[],
-  keep: (movement: CashMovement) => boolean,
-): CashFigures {
-  const funded = zero()
-  const spent = zero()
-  for (const movement of movements) {
-    if (!keep(movement)) continue
-    const into = movement.direction === 'in' ? funded : spent
-    into.tjs += movement.amountTjsDirams
-    into.usd += movement.amountUsdCents
+  rows.sort((a, b) => orderKey(a).localeCompare(orderKey(b)))
+  if (source.funding !== null) {
+    const onHand = { tjs: 0, usd: 0 }
+    for (const row of rows) {
+      const sign = flowOf(row.kind) === 'in' ? 1 : -1
+      onHand.tjs += sign * row.amountTjsDirams
+      onHand.usd += sign * row.amountUsdCents
+      row.cashLeft = { ...onHand }
+    }
   }
-  return {
-    funded,
-    spent,
-    reserve: { tjs: funded.tjs - spent.tjs, usd: funded.usd - spent.usd },
-  }
+  return rows.reverse()
 }
 
-export interface CashLine {
-  /** `YYYY-MM`, or `total` for the closing row. */
-  month: string
-  /** In the month (the closing row: in the range). */
-  funded: CashTotals
+export const cashBookShape: ListShape<CashBookRow> = {
+  // THE SEARCH BAR (§7.4): who / what, the employee, the month paid for.
+  searchText: (row) =>
+    [
+      row.description,
+      row.paidTo,
+      row.broughtBy,
+      row.note,
+      row.staffName,
+      row.payMonth,
+    ]
+      .filter((part) => part !== null)
+      .join(' '),
+  amountsOf: (row) => [
+    row.amountMinor,
+    row.amountTjsDirams,
+    row.amountUsdCents,
+  ],
+  dateOf: (row) => row.date,
+  sorts: { date: orderKey },
+  defaultSort: 'date',
+  defaultDir: 'desc',
+}
+
+const one = (value: RawParams[string]): string | null =>
+  typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+
+/**
+ * THE cash book filter: the range, the type, the employee, the category and
+ * the search — then sorted. The page and the CSV both call it, and nothing
+ * else filters a record (§8.4).
+ */
+export function cashBookList(
+  rows: readonly CashBookRow[],
+  raw: RawParams,
+): CashBookRow[] {
+  const params = officeRangeParams(raw)
+  const kind = one(params.type)
+  const staff = one(params.staff)
+  const category = one(params.category)
+  const kept = rows.filter(
+    (row) =>
+      (!isCashKind(kind) || row.kind === kind) &&
+      (staff === null || row.staffId === staff) &&
+      (!isOfficeCategory(category) || row.category === category),
+  )
+  return applyList(kept, readListParams(params), cashBookShape, params)
+}
+
+export interface CashBookTotals {
+  /** Null when the funding was not read (OFFICE). */
+  cashIn: CashTotals | null
   spent: CashTotals
-  /** Everything funded less everything spent, through the line's last day. */
-  reserve: CashTotals
+  /** Cash in − Spent; null when the funding was not read. */
+  cashLeft: CashTotals | null
 }
 
 /**
- * THE cash: the block's figures over everything, and one line per month of
- * the range — the month's funded and spent, and the reserve at its end. The
- * closing row is the range's funded and spent, and the reserve at its end.
- * A month is clipped to the range, as the Summary's are.
+ * THE three totals over the range only (G5) — the type, employee, category
+ * and search filters narrow the table, not these. All time when no range.
  */
-export function officeCash(
-  books: CashBooks,
-  range: DateRange,
-): { overall: CashFigures; lines: CashLine[]; total: CashLine } {
-  const movements = cashMovements(books)
-  const overall = figures(movements, () => true)
-  const months = monthsIn(range)
-  const reserveThrough = (last: string) =>
-    figures(movements, (movement) => movement.day <= last).reserve
-  const lines = months.map((month): CashLine => {
-    const from = monthFirst(month) < range.from ? range.from : monthFirst(month)
-    const to = monthLast(month) > range.to ? range.to : monthLast(month)
-    const own = figures(
-      movements,
-      (movement) => movement.day >= from && movement.day <= to,
-    )
-    return {
-      month,
-      funded: own.funded,
-      spent: own.spent,
-      reserve: reserveThrough(to),
-    }
-  })
-  const inRange = figures(
-    movements,
-    (movement) => movement.day >= range.from && movement.day <= range.to,
-  )
-  return {
-    overall,
-    lines,
-    total: {
-      month: 'total',
-      funded: inRange.funded,
-      spent: inRange.spent,
-      reserve: reserveThrough(range.to),
-    },
+export function cashBookTotals(
+  rows: readonly CashBookRow[],
+  raw: RawParams,
+  fundingRead: boolean,
+): CashBookTotals {
+  const params = officeRangeParams(raw)
+  const from = one(params.from)
+  const to = one(params.to)
+  const cashIn = { tjs: 0, usd: 0 }
+  const spent = { tjs: 0, usd: 0 }
+  for (const row of rows) {
+    const day = row.date.toISOString().slice(0, 10)
+    if ((from !== null && day < from) || (to !== null && day > to)) continue
+    const into = flowOf(row.kind) === 'in' ? cashIn : spent
+    into.tjs += row.amountTjsDirams
+    into.usd += row.amountUsdCents
   }
+  return fundingRead
+    ? {
+        cashIn,
+        spent,
+        cashLeft: { tjs: cashIn.tjs - spent.tjs, usd: cashIn.usd - spent.usd },
+      }
+    : { cashIn: null, spent, cashLeft: null }
+}
+
+/**
+ * The CSV (§7.1.5): every page of the filtered set, codes not labels, both
+ * currencies. The Cash left columns only where the funding was read.
+ */
+export function cashBookCsv(
+  rows: readonly CashBookRow[],
+  fundingRead: boolean,
+): string {
+  const header = [
+    'date',
+    'type',
+    'employee',
+    'category',
+    'description',
+    'paid_to',
+    'brought_by',
+    'pay_month',
+    'note',
+    'currency',
+    'amount',
+    'amount_tjs',
+    'rate_tjs_per_usd',
+    'amount_usd',
+    ...(fundingRead ? ['cash_left_tjs', 'cash_left_usd'] : []),
+    'entered_by',
+  ]
+  return toCsv(
+    header,
+    rows.map((row) => [
+      csvDay(row.date),
+      row.kind,
+      row.staffName,
+      row.category,
+      row.description,
+      row.paidTo,
+      row.broughtBy,
+      row.payMonth,
+      row.note,
+      row.currency,
+      csvMinor(row.amountMinor),
+      csvMinor(row.amountTjsDirams),
+      rateCell(row.rateTjsPerUsd4),
+      csvMinor(row.amountUsdCents),
+      ...(fundingRead
+        ? [
+            row.cashLeft === null ? '' : csvMinor(row.cashLeft.tjs),
+            row.cashLeft === null ? '' : csvMinor(row.cashLeft.usd),
+          ]
+        : []),
+      row.enteredByName,
+    ]),
+  )
 }

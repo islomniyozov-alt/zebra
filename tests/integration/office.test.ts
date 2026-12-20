@@ -8,13 +8,9 @@ import {
   deleteOfficeAdvance,
   deleteOfficeExpense,
   deleteOfficeFunding,
-  fundingList,
   parseFundingForm,
   readOfficeFunding,
   saveOfficeFunding,
-  expenseList,
-  advanceList,
-  officeSummary,
   parseAdvanceForm,
   parseEmployeeForm,
   parseExpenseForm,
@@ -30,10 +26,9 @@ import {
   saveOfficePayment,
   setOfficeEmployeeActive,
   setOfficeRate,
-  totalsOf,
 } from '@/lib/office'
-import { payMonthLine, payTotals } from '@/lib/office-pay'
-import { officeCash } from '@/lib/office-cash'
+import { payMonthLine } from '@/lib/office-pay'
+import { cashBookList, cashBookRows, cashBookTotals } from '@/lib/office-cash'
 import { dropOrganization, seedOrganization, type OrgFixture } from './fixtures'
 import type { PrismaClient } from '@/generated/prisma/client'
 
@@ -42,7 +37,7 @@ import type { PrismaClient } from '@/generated/prisma/client'
 //
 // Through the zebra_app role and row-level security, two organizations each
 // carrying the fixture's office rows. The money is checked against Postgres's
-// own SUM, an instrument that shares nothing with `officeSummary`.
+// own SUM, an instrument that shares nothing with the Cash book (v11.77).
 // ---------------------------------------------------------------------------
 
 let owner: PrismaClient
@@ -255,6 +250,7 @@ describe('an employee, an advance above the salary, and the month after (R3–R5
         saveOfficeAdvance(
           tx,
           actorOf(orgA),
+          null,
           ok(
             parseAdvanceForm(
               {
@@ -296,6 +292,7 @@ describe('an employee, an advance above the salary, and the month after (R3–R5
         saveOfficePayment(
           tx,
           actorOf(orgA),
+          null,
           ok(
             parsePaymentForm(
               {
@@ -332,7 +329,7 @@ describe('an employee, an advance above the salary, and the month after (R3–R5
       ),
     )
     const refused = await inOrg(orgA, (tx) =>
-      saveOfficeAdvance(tx, actorOf(orgA), {
+      saveOfficeAdvance(tx, actorOf(orgA), null, {
         staffId: employee.id,
         date: '2026-12-18',
         currency: 'TJS',
@@ -354,7 +351,7 @@ describe('a deleted advance', () => {
     const staffId = orgA.ids.officeStaff![0]!
     const saved = ok(
       await inOrg(orgA, (tx) =>
-        saveOfficeAdvance(tx, actorOf(orgA), {
+        saveOfficeAdvance(tx, actorOf(orgA), null, {
           staffId,
           date: '2026-12-16',
           currency: 'TJS',
@@ -417,61 +414,207 @@ describe('a deleted advance', () => {
   })
 })
 
-describe('the Summary agrees with the Pay view, the lists and Postgres', () => {
-  it('over December, both sides above zero', async () => {
+describe('the Cash book agrees with Postgres (v11.77, brief §8.4)', () => {
+  it('over December, spent each on its own date, both sides above zero', async () => {
     const range = { from: '2026-12-01', to: '2026-12-31' }
-    const { expenses, employees, rates } = await inOrg(orgA, async (tx) => ({
+    const { expenses, employees } = await inOrg(orgA, async (tx) => ({
       expenses: await readOfficeExpenses(tx),
       employees: await readOfficeEmployees(tx),
-      rates: await readOfficeRates(tx),
     }))
-    const summary = officeSummary(expenses, employees, rates, range)
-    const pay = payTotals(employees.map((e) => payMonthLine(e, '2026-12')))
+    // OFFICE's view: the funding not read.
+    const rows = cashBookRows({ funding: null, expenses, employees })
+    const totals = cashBookTotals(rows, range, false)
+    expect(totals.cashIn).toBeNull()
+    expect(totals.cashLeft).toBeNull()
 
-    // The Pay view, summed over its rows.
-    expect(pay.salary).toBeGreaterThan(0)
-    expect(summary.total.owed.tjs).toBe(pay.salary)
-    expect(summary.total.advances.tjs).toBe(pay.advances)
-    expect(summary.total.paid.tjs).toBe(pay.paid)
-
-    // The lists.
-    expect(summary.total.expenses).toEqual(
-      totalsOf(expenseList(expenses, range)),
-    )
-    const advances = employees.flatMap((e) => e.advances)
-    expect(summary.total.advances).toEqual(
-      totalsOf(advanceList(advances, range)),
-    )
-
-    // Postgres's own SUM, which shares nothing with `officeSummary`.
-    const sum = async (table: string, column: string) => {
-      const rows = await owner.$queryRawUnsafe<
+    // Postgres's own SUM, which shares nothing with the Cash book. A salary
+    // payment is spent on the day PAID (`date`), not the month it is for.
+    const sum = async (table: string) => {
+      const found = await owner.$queryRawUnsafe<
         { tjs: bigint | null; usd: bigint | null }[]
       >(
         `SELECT SUM("amountTjsDirams") AS tjs, SUM("amountUsdCents") AS usd
            FROM "${table}"
           WHERE "organizationId" = $1 AND "deletedAt" IS NULL
-            AND "${column}" BETWEEN $2::date AND $3::date`,
+            AND "date" BETWEEN $2::date AND $3::date`,
         orgA.organizationId,
         range.from,
         range.to,
       )
-      return { tjs: Number(rows[0]!.tjs ?? 0), usd: Number(rows[0]!.usd ?? 0) }
+      return {
+        tjs: Number(found[0]!.tjs ?? 0),
+        usd: Number(found[0]!.usd ?? 0),
+      }
     }
-    const fromSql = {
-      expenses: await sum('OfficeExpense', 'date'),
-      advances: await sum('OfficeAdvance', 'date'),
-      paid: await sum('OfficeStaffPayment', 'payMonth'),
-    }
-    expect(fromSql.expenses.tjs).toBeGreaterThan(0)
-    expect(fromSql.advances.tjs).toBeGreaterThan(0)
-    expect(fromSql.paid.usd).toBeGreaterThan(0)
-    expect(summary.total.expenses).toEqual(fromSql.expenses)
-    expect(summary.total.advances).toEqual(fromSql.advances)
-    expect(summary.total.paid).toEqual(fromSql.paid)
-    expect(summary.total.total.tjs).toBe(
-      summary.total.owed.tjs + fromSql.expenses.tjs,
+    const parts = await Promise.all(
+      ['OfficeExpense', 'OfficeAdvance', 'OfficeStaffPayment'].map(sum),
     )
+    expect(parts[0]!.tjs).toBeGreaterThan(0)
+    expect(parts[1]!.tjs).toBeGreaterThan(0)
+    expect(totals.spent).toEqual({
+      tjs: parts.reduce((a, b) => a + b.tjs, 0),
+      usd: parts.reduce((a, b) => a + b.usd, 0),
+    })
+    // The list over the same range is the rows those sums counted.
+    const listed = cashBookList(rows, range)
+    expect(listed.length).toBeGreaterThan(0)
+    expect(listed.reduce((a, r) => a + r.amountTjsDirams, 0)).toBe(
+      totals.spent.tjs,
+    )
+  })
+})
+
+describe('an advance and a salary payment are edited, not only deleted (G8)', () => {
+  it('re-reads the rate on the new date; keeps the active rule for a new or moved advance', async () => {
+    const hire = async (name: string) =>
+      ok(
+        await inOrg(orgA, (tx) =>
+          saveOfficeEmployee(
+            tx,
+            actorOf(orgA),
+            null,
+            ok(
+              parseEmployeeForm(
+                {
+                  name: `${name} ${nonce}`,
+                  team: 'DISPATCH',
+                  salary: '5000',
+                  startDate: '12/1/2026',
+                },
+                today,
+              ),
+            ),
+            '2026-12-17',
+          ),
+        ),
+      )
+    const kept = await hire('Edited')
+    const other = await hire('Leaver')
+    const advanceOf = (staffId: string, amount: string, date = '12/10/2026') =>
+      ok(parseAdvanceForm({ staffId, date, amount, currency: 'TJS' }, today))
+    const saved = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeAdvance(tx, actorOf(orgA), null, advanceOf(kept.id, '100')),
+      ),
+    )
+    // The employee leaves; the old advance is still corrected.
+    ok(
+      await inOrg(orgA, (tx) =>
+        setOfficeEmployeeActive(
+          tx,
+          actorOf(orgA),
+          kept.id,
+          false,
+          '2026-12-17',
+        ),
+      ),
+    )
+    ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeAdvance(
+          tx,
+          actorOf(orgA),
+          saved.id,
+          advanceOf(kept.id, '250'),
+        ),
+      ),
+    )
+    const row = await owner.officeAdvance.findUniqueOrThrow({
+      where: { id: saved.id },
+      select: { amountMinor: true, amountTjsDirams: true, staffId: true },
+    })
+    expect(row).toEqual({
+      amountMinor: 25_000,
+      amountTjsDirams: 25_000,
+      staffId: kept.id,
+    })
+    // A new advance to the leaver, or one moved to another leaver: refused.
+    expect(
+      await inOrg(orgA, (tx) =>
+        saveOfficeAdvance(tx, actorOf(orgA), null, advanceOf(kept.id, '1')),
+      ),
+    ).toEqual({ ok: false, error: 'staffInactive' })
+    ok(
+      await inOrg(orgA, (tx) =>
+        setOfficeEmployeeActive(
+          tx,
+          actorOf(orgA),
+          other.id,
+          false,
+          '2026-12-17',
+        ),
+      ),
+    )
+    expect(
+      await inOrg(orgA, (tx) =>
+        saveOfficeAdvance(
+          tx,
+          actorOf(orgA),
+          saved.id,
+          advanceOf(other.id, '250'),
+        ),
+      ),
+    ).toEqual({ ok: false, error: 'staffInactive' })
+
+    // A payment: its month and amount change in place.
+    const paid = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficePayment(
+          tx,
+          actorOf(orgA),
+          null,
+          ok(
+            parsePaymentForm(
+              {
+                staffId: kept.id,
+                payMonth: '2026-11',
+                date: '12/12/2026',
+                amount: '400',
+              },
+              today,
+            ),
+          ),
+        ),
+      ),
+    )
+    ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficePayment(
+          tx,
+          actorOf(orgA),
+          paid.id,
+          ok(
+            parsePaymentForm(
+              {
+                staffId: kept.id,
+                payMonth: '2026-12',
+                date: '12/12/2026',
+                amount: '450',
+              },
+              today,
+            ),
+          ),
+        ),
+      ),
+    )
+    const payRow = await owner.officeStaffPayment.findUniqueOrThrow({
+      where: { id: paid.id },
+      select: { amountMinor: true, payMonth: true },
+    })
+    expect(payRow.amountMinor).toBe(45_000)
+    expect(payRow.payMonth.toISOString().slice(0, 10)).toBe('2026-12-01')
+
+    // A deleted one is not edited.
+    ok(
+      await inOrg(orgA, (tx) =>
+        deleteOfficeAdvance(tx, actorOf(orgA), saved.id),
+      ),
+    )
+    expect(
+      await inOrg(orgA, (tx) =>
+        saveOfficeAdvance(tx, actorOf(orgA), saved.id, advanceOf(kept.id, '9')),
+      ),
+    ).toEqual({ ok: false, error: 'notFound' })
   })
 })
 
@@ -503,6 +646,7 @@ describe('teams (R10)', () => {
         {
           name: `Night ${nonce}`,
           teamKey: added.id,
+          title: null,
           salaryTjsDirams: 300_000,
           startDate: '2026-12-01',
         },
@@ -520,6 +664,7 @@ describe('teams (R10)', () => {
         {
           name: `Borrowed ${nonce}`,
           teamKey: added.id,
+          title: null,
           salaryTjsDirams: 300_000,
           startDate: '2026-12-01',
         },
@@ -636,9 +781,10 @@ describe('the cash fund (v11.73, migration 82)', () => {
       expenses: await readOfficeExpenses(tx),
       employees: await readOfficeEmployees(tx),
     }))
-    const cash = officeCash(books, { from: '2026-01-01', to: '2026-12-31' })
+    const rows = cashBookRows(books)
+    const totals = cashBookTotals(rows, {}, true)
 
-    // Postgres's own SUM over the live rows — shares nothing with officeCash.
+    // Postgres's own SUM over the live rows — shares nothing with the Cash book.
     const sum = async (table: string) => {
       const rows = await owner.$queryRawUnsafe<
         { tjs: bigint | null; usd: bigint | null }[]
@@ -659,14 +805,16 @@ describe('the cash fund (v11.73, migration 82)', () => {
     }
     expect(funded.tjs).toBeGreaterThan(0)
     expect(spent.tjs).toBeGreaterThan(0)
-    expect(cash.overall.funded).toEqual(funded)
-    expect(cash.overall.spent).toEqual(spent)
-    expect(cash.overall.reserve).toEqual({
+    expect(totals.cashIn).toEqual(funded)
+    expect(totals.spent).toEqual(spent)
+    expect(totals.cashLeft).toEqual({
       tjs: funded.tjs - spent.tjs,
       usd: funded.usd - spent.usd,
     })
-    // The list's filter over everything is every live row.
-    expect(fundingList(books.funding, {}).length).toBe(books.funding.length)
+    // The newest row's running Cash left over all time is the same figure.
+    expect(rows[0]!.cashLeft).toEqual(totals.cashLeft)
+    // The Cash in chip over everything is every live funding row.
+    expect(cashBookList(rows, { type: 'in' }).length).toBe(books.funding.length)
   })
 })
 

@@ -3,21 +3,12 @@ import type {
   OfficeExpenseCategory,
 } from '@/generated/prisma/client'
 import type { TxClient } from './tenancy'
-import { dateRange, type DateRange } from './date-range'
+import { dateRange } from './date-range'
 import { normalizeTypedDate, utcMidnight } from './typed-date'
+import type { RawParams } from './list-view'
 import {
-  applyList,
-  csvDay,
-  readListParams,
-  toCsv,
-  type ListShape,
-  type RawParams,
-} from './list-view'
-import {
-  csvMinor,
   isOfficeCurrency,
   officeAmounts,
-  officeUsdCents,
   parseAmount,
   parseRate,
   rateInForce,
@@ -31,7 +22,6 @@ import {
   ledgerLines,
   monthFirst,
   monthKey,
-  monthLast,
   salaryFor,
   type EmployeeBook,
   type Month,
@@ -42,8 +32,9 @@ import {
 // THE DUSHANBE OFFICE (TMS §6.12; DUSHANBE-OFFICE-BRIEF.md, §6 for the
 // rework).
 //
-// The Tajikistan side's cash book: expenses, the employees and their pay, one
-// TJS-per-USD rate, and a Summary by month. KEPT APART FROM ACCOUNTING — these
+// The Tajikistan side's books: expenses, cash in, the employees and their
+// pay, one TJS-per-USD rate. The Cash book that lists them all is
+// office-cash.ts (v11.77). KEPT APART FROM ACCOUNTING — these
 // tables are read here and nowhere else, and this module imports nothing that
 // reads a settlement, an invoice, a payment, a load or driver pay
 // (tests/office-isolation.test.ts holds both directions by reading the
@@ -51,9 +42,9 @@ import {
 //
 // ONE PREDICATE PER BEHAVIOUR. A deleted row is excluded by `liveOfficeRow`.
 // The rate on an entry is `rateInForce`. A month's pay is `ledgerLines`
-// (office-pay.ts). A team key is checked by `officeTeamKey`. The Expenses and
-// Advances lists are filtered by `expenseList` / `advanceList`, and the
-// Summary reads the same functions, so its figures are the pages' figures.
+// (office-pay.ts). A team key is checked by `officeTeamKey`. Every record of
+// the Cash book is filtered by `cashBookList` (office-cash.ts), which the
+// page and the CSV both call.
 // ---------------------------------------------------------------------------
 
 export const OFFICE_CATEGORIES = [
@@ -193,6 +184,8 @@ export interface OfficeFundingRow extends StoredAmounts {
 export interface OfficeEmployee extends EmployeeBook {
   name: string
   teamKey: string
+  /** Optional (migration 85). */
+  title: string | null
   active: boolean
   advances: OfficeAdvanceRow[]
   payments: OfficePaymentRow[]
@@ -272,6 +265,7 @@ export async function readOfficeEmployees(
       id: true,
       name: true,
       teamKey: true,
+      title: true,
       active: true,
       startDate: true,
       salaries: { select: { fromMonth: true, amountTjsDirams: true } },
@@ -306,6 +300,7 @@ export async function readOfficeEmployees(
     id: row.id,
     name: row.name,
     teamKey: row.teamKey,
+    title: row.title,
     active: row.active,
     startDate: isoDay(row.startDate),
     salaries: row.salaries.map((step) => ({
@@ -325,15 +320,6 @@ export async function readOfficeEmployees(
       enteredByName: enteredBy?.name ?? null,
     })),
   }))
-}
-
-/** Every live advance, newest first — taken from the employees' books. */
-export function advancesOf(
-  employees: readonly OfficeEmployee[],
-): OfficeAdvanceRow[] {
-  return employees
-    .flatMap((employee) => employee.advances)
-    .sort((a, b) => dateSort(b).localeCompare(dateSort(a)))
 }
 
 /** The teams added in Settings, by name. */
@@ -386,131 +372,6 @@ export function officeRangeParams(raw: RawParams): RawParams {
   delete rest.from
   delete rest.to
   return range === null ? rest : { ...rest, from: range.from, to: range.to }
-}
-
-const dateSort = (row: { date: Date; createdAt: Date }) =>
-  `${row.date.toISOString()}|${row.createdAt.toISOString()}`
-
-export const officeExpenseShape: ListShape<OfficeExpenseRow> = {
-  searchText: (row) => `${row.description} ${row.paidTo ?? ''}`,
-  // As money (§7.4 v11.75): the amount as entered, and both stored figures.
-  amountsOf: (row) => [
-    row.amountMinor,
-    row.amountTjsDirams,
-    row.amountUsdCents,
-  ],
-  dateOf: (row) => row.date,
-  sorts: {
-    date: dateSort,
-    category: (row) => row.category,
-    description: (row) => row.description,
-    paidTo: (row) => row.paidTo,
-    amount: (row) => row.amountMinor,
-    tjs: (row) => row.amountTjsDirams,
-    rate: (row) => row.rateTjsPerUsd4,
-    usd: (row) => row.amountUsdCents,
-    enteredBy: (row) => row.enteredByName,
-  },
-  defaultSort: 'date',
-  defaultDir: 'desc',
-}
-
-export const officeAdvanceShape: ListShape<OfficeAdvanceRow> = {
-  searchText: (row) => `${row.staffName} ${row.note ?? ''}`,
-  amountsOf: (row) => [
-    row.amountMinor,
-    row.amountTjsDirams,
-    row.amountUsdCents,
-  ],
-  dateOf: (row) => row.date,
-  sorts: {
-    date: dateSort,
-    person: (row) => row.staffName,
-    amount: (row) => row.amountMinor,
-    tjs: (row) => row.amountTjsDirams,
-    usd: (row) => row.amountUsdCents,
-    note: (row) => row.note,
-    enteredBy: (row) => row.enteredByName,
-  },
-  defaultSort: 'date',
-  defaultDir: 'desc',
-}
-
-export const officeFundingShape: ListShape<OfficeFundingRow> = {
-  searchText: (row) => `${row.broughtBy ?? ''} ${row.note ?? ''}`,
-  amountsOf: (row) => [
-    row.amountMinor,
-    row.amountTjsDirams,
-    row.amountUsdCents,
-  ],
-  dateOf: (row) => row.date,
-  sorts: {
-    date: dateSort,
-    amount: (row) => row.amountMinor,
-    tjs: (row) => row.amountTjsDirams,
-    rate: (row) => row.rateTjsPerUsd4,
-    usd: (row) => row.amountUsdCents,
-    broughtBy: (row) => row.broughtBy,
-    note: (row) => row.note,
-    enteredBy: (row) => row.enteredByName,
-  },
-  defaultSort: 'date',
-  defaultDir: 'desc',
-}
-
-/** THE Funding filter: range and search — then sorted. Page and CSV both. */
-export function fundingList(
-  rows: readonly OfficeFundingRow[],
-  raw: RawParams,
-): OfficeFundingRow[] {
-  const params = officeRangeParams(raw)
-  return applyList(rows, readListParams(params), officeFundingShape, params)
-}
-
-/**
- * THE Expenses filter: range, category, search — then sorted. The page, the
- * CSV and the Summary all call this, and nothing else filters an expense.
- */
-export function expenseList(
-  rows: readonly OfficeExpenseRow[],
-  raw: RawParams,
-): OfficeExpenseRow[] {
-  const params = officeRangeParams(raw)
-  const category = one(params.category)
-  const kept = isOfficeCategory(category)
-    ? rows.filter((row) => row.category === category)
-    : rows
-  return applyList(kept, readListParams(params), officeExpenseShape, params)
-}
-
-/** THE Advances filter: range, employee, search — then sorted. */
-export function advanceList(
-  rows: readonly OfficeAdvanceRow[],
-  raw: RawParams,
-): OfficeAdvanceRow[] {
-  const params = officeRangeParams(raw)
-  const staff = one(params.staff)
-  const kept =
-    staff === null ? rows : rows.filter((row) => row.staffId === staff)
-  return applyList(kept, readListParams(params), officeAdvanceShape, params)
-}
-
-export interface Totals {
-  tjs: number
-  usd: number
-}
-
-/** TJS and USD over the rows given — the stored figures, never a rate. */
-export function totalsOf(
-  rows: readonly { amountTjsDirams: number; amountUsdCents: number }[],
-): Totals {
-  let tjs = 0
-  let usd = 0
-  for (const row of rows) {
-    tjs += row.amountTjsDirams
-    usd += row.amountUsdCents
-  }
-  return { tjs, usd }
 }
 
 /**
@@ -578,145 +439,6 @@ export function employeeMonth(
       }
 }
 
-// ── THE SUMMARY (R7) ───────────────────────────────────────────────────────
-
-/** The 12-month view: eleven months back through the end of this month. */
-export function lastTwelveMonths(today: string): DateRange {
-  const month = monthKey(today)
-  return { from: monthFirst(addMonths(month, -11)), to: monthLast(month) }
-}
-
-/** The Summary's range: the URL's, or the 12-month view. */
-export function summaryRange(raw: RawParams, today: string): DateRange {
-  return dateRange(one(raw.from), one(raw.to)) ?? lastTwelveMonths(today)
-}
-
-/** Every `YYYY-MM` the range touches, oldest first. */
-export function monthsIn(range: DateRange): Month[] {
-  const months: Month[] = []
-  const last = monthKey(range.to)
-  for (
-    let month = monthKey(range.from);
-    month <= last && months.length <= 1200;
-    month = addMonths(month, 1)
-  ) {
-    months.push(month)
-  }
-  return months
-}
-
-/** A USD figure that may be unknown — owed salary with no rate in force. */
-export interface MaybeTotals {
-  tjs: number
-  usd: number | null
-}
-
-export interface SummaryLine {
-  /** `YYYY-MM`, or `total` for the closing row. */
-  month: string
-  owed: MaybeTotals
-  advances: Totals
-  paid: Totals
-  expenses: Totals
-  byCategory: Record<OfficeExpenseCategory, Totals>
-  /** Salaries owed + expenses (R7). */
-  total: MaybeTotals
-}
-
-const zero = (): Totals => ({ tjs: 0, usd: 0 })
-
-function emptySummaryLine(month: string): SummaryLine {
-  return {
-    month,
-    owed: { tjs: 0, usd: 0 },
-    advances: zero(),
-    paid: zero(),
-    expenses: zero(),
-    byCategory: Object.fromEntries(
-      OFFICE_CATEGORIES.map((category) => [category, zero()]),
-    ) as Record<OfficeExpenseCategory, Totals>,
-    total: { tjs: 0, usd: 0 },
-  }
-}
-
-const plusMaybe = (a: number | null, b: number | null): number | null =>
-  a === null || b === null ? null : a + b
-
-/**
- * The month-by-month table over a range, with a closing total (R7).
- *
- * SALARIES OWED, ADVANCES AND SALARY PAID are the employees' own month lines
- * (`ledgerLines`) — the Pay view's rows for that month, summed. EXPENSES come
- * through `expenseList` with only the month's range set. Owed salary in USD is
- * the month's TJS at the rate in force on its last day; with no rate in force
- * it is UNKNOWN (null), not zero. A month with nothing in it is a line of
- * zeros, not a missing line.
- */
-export function officeSummary(
-  expenses: readonly OfficeExpenseRow[],
-  employees: readonly OfficeEmployee[],
-  rates: readonly RateStep[],
-  range: DateRange,
-): { lines: SummaryLine[]; total: SummaryLine } {
-  const months = monthsIn(range)
-  const lastMonth = months.at(-1) ?? monthKey(range.to)
-  const byEmployee = employees.map(
-    (employee) =>
-      new Map(
-        ledgerLines(employee, lastMonth).map((line) => [line.month, line]),
-      ),
-  )
-  const total = emptySummaryLine('total')
-  const lines = months.map((month) => {
-    const line = emptySummaryLine(month)
-    for (const book of byEmployee) {
-      const own = book.get(month)
-      if (!own) continue
-      line.owed.tjs += own.salary
-      line.advances.tjs += own.advances
-      line.advances.usd += own.advancesUsd
-      line.paid.tjs += own.paid
-      line.paid.usd += own.paidUsd
-    }
-    const rate = rateInForce(rates, monthLast(month))
-    line.owed.usd =
-      line.owed.tjs === 0
-        ? 0
-        : rate === null
-          ? null
-          : officeUsdCents(line.owed.tjs, rate)
-    const window = {
-      from: monthFirst(month) < range.from ? range.from : monthFirst(month),
-      to: monthLast(month) > range.to ? range.to : monthLast(month),
-    }
-    for (const row of expenseList(expenses, window)) {
-      line.expenses.tjs += row.amountTjsDirams
-      line.expenses.usd += row.amountUsdCents
-      line.byCategory[row.category].tjs += row.amountTjsDirams
-      line.byCategory[row.category].usd += row.amountUsdCents
-    }
-    line.total = {
-      tjs: line.owed.tjs + line.expenses.tjs,
-      usd: plusMaybe(line.owed.usd, line.expenses.usd),
-    }
-
-    total.owed.tjs += line.owed.tjs
-    total.owed.usd = plusMaybe(total.owed.usd, line.owed.usd)
-    for (const key of ['advances', 'paid', 'expenses'] as const) {
-      total[key].tjs += line[key].tjs
-      total[key].usd += line[key].usd
-    }
-    for (const category of OFFICE_CATEGORIES) {
-      total.byCategory[category].tjs += line.byCategory[category].tjs
-      total.byCategory[category].usd += line.byCategory[category].usd
-    }
-    total.total.tjs += line.total.tjs
-    total.total.usd = plusMaybe(total.total.usd, line.total.usd)
-    return line
-  })
-  return { lines, total }
-}
-
 // ── THE FORMS ──────────────────────────────────────────────────────────────
 
 /** Why a form was refused, as the last part of an `office.error.*` key. */
@@ -735,6 +457,7 @@ export type OfficeFormError =
   | 'teamInvalid'
   | 'teamExists'
   | 'notFound'
+  | 'typeInvalid'
 
 export type FormResult<T> =
   | { ok: true; value: T }
@@ -875,6 +598,7 @@ export function parseFundingForm(
 export interface EmployeeInput {
   name: string
   teamKey: string
+  title: string | null
   salaryTjsDirams: number
   startDate: string
 }
@@ -891,11 +615,13 @@ export function parseEmployeeForm(
   if (!salary.ok) return salary
   const start = parseDate(text(fields, 'startDate'), today)
   if (!start.ok) return start
+  const title = text(fields, 'title')
   return {
     ok: true,
     value: {
       name,
       teamKey,
+      title: title === '' ? null : title,
       salaryTjsDirams: salary.value,
       startDate: start.value,
     },
@@ -1071,27 +797,51 @@ export async function deleteOfficeFunding(
   return { ok: true, value: live }
 }
 
-/** Add a cash advance. The employee must be active (R6). */
+/**
+ * Add a cash advance (`id` null) or change a live one (v11.77, brief §8 G8 —
+ * R9 had "a wrong one is deleted"). The employee must be active for a NEW
+ * advance and for one moved to another employee (R6); an edit that keeps its
+ * employee is not asked, so a leaver's old advance can be corrected. The rate
+ * is the one in force on the (new) date.
+ */
 export async function saveOfficeAdvance(
   tx: TxClient,
   actor: Actor,
+  id: string | null,
   input: AdvanceInput,
 ): Promise<FormResult<{ id: string }>> {
+  const live =
+    id === null
+      ? null
+      : await tx.officeAdvance.findFirst({
+          where: { id, ...liveOfficeRow },
+          select: { id: true, staffId: true },
+        })
+  if (id !== null && !live) return { ok: false, error: 'notFound' }
   const employee = await tx.officeStaff.findFirst({
     where: { id: input.staffId },
     select: { id: true, active: true },
   })
   if (!employee) return { ok: false, error: 'staffRequired' }
-  if (!employee.active) return { ok: false, error: 'staffInactive' }
+  if (!employee.active && live?.staffId !== input.staffId) {
+    return { ok: false, error: 'staffInactive' }
+  }
   const amounts = await amountsOn(tx, input.date, input)
   if (!amounts.ok) return amounts
+  const data = {
+    staffId: input.staffId,
+    date: utcMidnight(input.date),
+    note: input.note,
+    ...amounts.value,
+  }
+  if (live) {
+    await tx.officeAdvance.update({ where: { id: live.id }, data })
+    return { ok: true, value: { id: live.id } }
+  }
   const created = await tx.officeAdvance.create({
     data: {
+      ...data,
       organizationId: actor.organizationId,
-      staffId: input.staffId,
-      date: utcMidnight(input.date),
-      note: input.note,
-      ...amounts.value,
       enteredByUserId: actor.userId,
     },
     select: { id: true },
@@ -1117,14 +867,23 @@ export async function deleteOfficeAdvance(
 }
 
 /**
- * Record a payment FOR a month (R4). An inactive employee may still be paid
- * — a leaver's last month is paid after they leave (R6).
+ * Record a payment FOR a month (R4), or change a live one (v11.77, brief §8
+ * G8). An inactive employee may still be paid — a leaver's last month is
+ * paid after they leave (R6).
  */
 export async function saveOfficePayment(
   tx: TxClient,
   actor: Actor,
+  id: string | null,
   input: PaymentInput,
 ): Promise<FormResult<{ id: string }>> {
+  if (id !== null) {
+    const live = await tx.officeStaffPayment.findFirst({
+      where: { id, ...liveOfficeRow },
+      select: { id: true },
+    })
+    if (!live) return { ok: false, error: 'notFound' }
+  }
   const employee = await tx.officeStaff.findFirst({
     where: { id: input.staffId },
     select: { id: true },
@@ -1132,14 +891,21 @@ export async function saveOfficePayment(
   if (!employee) return { ok: false, error: 'staffRequired' }
   const amounts = await amountsOn(tx, input.date, input)
   if (!amounts.ok) return amounts
+  const data = {
+    staffId: input.staffId,
+    date: utcMidnight(input.date),
+    payMonth: utcMidnight(monthFirst(input.payMonth)),
+    note: input.note,
+    ...amounts.value,
+  }
+  if (id !== null) {
+    await tx.officeStaffPayment.update({ where: { id }, data })
+    return { ok: true, value: { id } }
+  }
   const created = await tx.officeStaffPayment.create({
     data: {
+      ...data,
       organizationId: actor.organizationId,
-      staffId: input.staffId,
-      date: utcMidnight(input.date),
-      payMonth: utcMidnight(monthFirst(input.payMonth)),
-      note: input.note,
-      ...amounts.value,
       enteredByUserId: actor.userId,
     },
     select: { id: true },
@@ -1162,6 +928,93 @@ export async function deleteOfficePayment(
     data: { deletedAt: new Date(), deletedByUserId: actor.userId },
   })
   return { ok: true, value: live }
+}
+
+// ── THE CASH BOOK'S ONE FORM (v11.77, brief §8 G2) ─────────────────────────
+//
+// "Add record" has a Type; each type is the row of its own table and goes
+// through that table's parse and write, so every rule those writes had
+// stands. Cash in is `office.funding`; the rest is `office`.
+
+/** The four types, in the form's order. */
+export const CASH_KINDS = ['in', 'expense', 'advance', 'salary'] as const
+export type CashKind = (typeof CASH_KINDS)[number]
+
+export const isCashKind = (value: unknown): value is CashKind =>
+  (CASH_KINDS as readonly unknown[]).includes(value)
+
+/** THE permission a type is written under. */
+export const cashKindResource = (
+  kind: CashKind,
+): 'office' | 'office.funding' => (kind === 'in' ? 'office.funding' : 'office')
+
+export type CashRecord =
+  | { kind: 'in'; value: FundingInput }
+  | { kind: 'expense'; value: ExpenseInput }
+  | { kind: 'advance'; value: AdvanceInput }
+  | { kind: 'salary'; value: PaymentInput }
+
+/** The form's `type` and its fields, through that type's own parse. */
+export function parseCashRecord(
+  fields: Fields,
+  today: Date = new Date(),
+): FormResult<CashRecord> {
+  const kind = text(fields, 'type')
+  const wrap = <K extends CashKind, V>(
+    k: K,
+    parsed: FormResult<V>,
+  ): FormResult<{ kind: K; value: V }> =>
+    parsed.ok ? { ok: true, value: { kind: k, value: parsed.value } } : parsed
+  switch (kind) {
+    case 'in':
+      return wrap('in', parseFundingForm(fields, today))
+    case 'expense':
+      return wrap('expense', parseExpenseForm(fields, today))
+    case 'advance':
+      return wrap('advance', parseAdvanceForm(fields, today))
+    case 'salary':
+      return wrap('salary', parsePaymentForm(fields, today))
+    default:
+      return { ok: false, error: 'typeInvalid' }
+  }
+}
+
+/** Add (`id` null) or change a record, through its table's own write. */
+export async function saveCashRecord(
+  tx: TxClient,
+  actor: Actor,
+  id: string | null,
+  record: CashRecord,
+): Promise<FormResult<{ id: string }>> {
+  switch (record.kind) {
+    case 'in':
+      return saveOfficeFunding(tx, actor, id, record.value)
+    case 'expense':
+      return saveOfficeExpense(tx, actor, id, record.value)
+    case 'advance':
+      return saveOfficeAdvance(tx, actor, id, record.value)
+    case 'salary':
+      return saveOfficePayment(tx, actor, id, record.value)
+  }
+}
+
+/** Soft-delete a record, through its table's own delete. */
+export async function deleteCashRecord(
+  tx: TxClient,
+  actor: Actor,
+  kind: CashKind,
+  id: string,
+): Promise<FormResult<{ id: string }>> {
+  switch (kind) {
+    case 'in':
+      return deleteOfficeFunding(tx, actor, id)
+    case 'expense':
+      return deleteOfficeExpense(tx, actor, id)
+    case 'advance':
+      return deleteOfficeAdvance(tx, actor, id)
+    case 'salary':
+      return deleteOfficePayment(tx, actor, id)
+  }
 }
 
 /** Write the salary step from a month on, replacing that month's step. */
@@ -1205,6 +1058,7 @@ export async function saveOfficeEmployee(
   const data = {
     name: input.name,
     teamKey: input.teamKey,
+    title: input.title,
     startDate: utcMidnight(input.startDate),
   }
   if (id === null) {
@@ -1339,96 +1193,7 @@ export async function addOfficeTeam(
   return { ok: true, value: created }
 }
 
-// ── THE CSVs (§7.1.5): every page of the filtered set, codes not labels ────
-
-export function expensesCsv(rows: readonly OfficeExpenseRow[]): string {
-  return toCsv(
-    [
-      'date',
-      'category',
-      'description',
-      'paid_to',
-      'currency',
-      'amount',
-      'amount_tjs',
-      'rate_tjs_per_usd',
-      'amount_usd',
-      'entered_by',
-    ],
-    rows.map((row) => [
-      csvDay(row.date),
-      row.category,
-      row.description,
-      row.paidTo,
-      row.currency,
-      csvMinor(row.amountMinor),
-      csvMinor(row.amountTjsDirams),
-      rateCell(row.rateTjsPerUsd4),
-      csvMinor(row.amountUsdCents),
-      row.enteredByName,
-    ]),
-  )
-}
-
-export function fundingCsv(rows: readonly OfficeFundingRow[]): string {
-  return toCsv(
-    [
-      'date',
-      'currency',
-      'amount',
-      'amount_tjs',
-      'rate_tjs_per_usd',
-      'amount_usd',
-      'brought_by',
-      'note',
-      'entered_by',
-    ],
-    rows.map((row) => [
-      csvDay(row.date),
-      row.currency,
-      csvMinor(row.amountMinor),
-      csvMinor(row.amountTjsDirams),
-      rateCell(row.rateTjsPerUsd4),
-      csvMinor(row.amountUsdCents),
-      row.broughtBy,
-      row.note,
-      row.enteredByName,
-    ]),
-  )
-}
-
-/** Both currencies for every column, one line per month and the total. */
-export function summaryCsv(summary: {
-  lines: readonly SummaryLine[]
-  total: SummaryLine
-}): string {
-  const pair = (name: string) => [`${name}_tjs`, `${name}_usd`]
-  const header = [
-    'month',
-    ...pair('salaries_owed'),
-    ...pair('advances'),
-    ...pair('salary_paid'),
-    ...pair('expenses'),
-    ...OFFICE_CATEGORIES.flatMap((category) => pair(category.toLowerCase())),
-    ...pair('total_office_cost'),
-  ]
-  const cells = (totals: MaybeTotals) => [
-    csvMinor(totals.tjs),
-    totals.usd === null ? '' : csvMinor(totals.usd),
-  ]
-  const line = (row: SummaryLine) => [
-    row.month,
-    ...cells(row.owed),
-    ...cells(row.advances),
-    ...cells(row.paid),
-    ...cells(row.expenses),
-    ...OFFICE_CATEGORIES.flatMap((category) => cells(row.byCategory[category])),
-    ...cells(row.total),
-  ]
-  return toCsv(header, [...summary.lines, summary.total].map(line))
-}
-
 /** A rate as a CSV cell: four decimals, a dot, no separator. */
-function rateCell(rate4: number): string {
+export function rateCell(rate4: number): string {
   return `${Math.trunc(rate4 / 10_000)}.${String(rate4 % 10_000).padStart(4, '0')}`
 }

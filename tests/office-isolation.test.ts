@@ -53,30 +53,22 @@ describe('the OFFICE role', () => {
     expect(can(session('OFFICE'), 'read', 'dashboard')).toBe(false)
   })
 
-  it('is offered the Dushanbe office group and only that', () => {
+  it('is offered the Dushanbe office item and only that', () => {
     const groups = navigationFor(session('OFFICE'))
     expect(groups.map((group) => group.key)).toEqual(['office'])
-    // v11.73: the heading is the link, to Overview; Summary is not an entry.
-    expect(groups[0]!.href).toBe('/office')
-    expect(groups[0]!.items.map((item) => item.href)).toEqual([
-      '/office/expenses',
-      '/office/employees',
-      '/office/advances',
-      '/office/pay',
-    ])
+    // v11.77: ONE item, under no heading; no sub-items.
+    expect(groups[0]!.labelKey).toBeNull()
+    expect(groups[0]!.href).toBeUndefined()
+    expect(groups[0]!.items.map((item) => item.href)).toEqual(['/office'])
   })
 
-  it('the heading is lit on Overview and on Funding; an entry lights itself', () => {
+  it('the one item is lit on the page and on an employee', () => {
     const [office] = navigationFor(session('OWNER')).filter(
       (group) => group.key === 'office',
     )
-    const hrefs = [office!.href!, ...office!.items.map((item) => item.href)]
+    const hrefs = office!.items.map((item) => item.href)
     expect(activeNavHref('/office', hrefs)).toBe('/office')
-    expect(activeNavHref('/office/funding', hrefs)).toBe('/office')
-    expect(activeNavHref('/office/expenses', hrefs)).toBe('/office/expenses')
-    expect(activeNavHref('/office/employees/abc', hrefs)).toBe(
-      '/office/employees',
-    )
+    expect(activeNavHref('/office/employees/abc', hrefs)).toBe('/office')
   })
 
   it('lands on Overview, and the dashboard sends it there', () => {
@@ -215,10 +207,6 @@ const GUARD = /requirePermission\(|withCurrentOrg\(|currentUserCan\(|\bcan\(/
 
 /** What the source says OFFICE gets at this route. */
 function officeAnswerFromSource(route: Route): string {
-  // The cash fund asks `office.funding`, which OFFICE does not hold (v11.73).
-  if (route.route.startsWith('/office/funding')) {
-    return /'office\.funding'/.test(route.source) ? 'refuse' : 'reach'
-  }
   if (route.route === '/office' || route.route.startsWith('/office/'))
     return 'reach'
   if (route.route === '/account') return 'reach'
@@ -234,58 +222,54 @@ function officeAnswerFromSource(route: Route): string {
 }
 
 describe('every page and export route, read from the source', () => {
-  it('finds the nine office routes', () => {
+  it('finds the three office routes (v11.77)', () => {
     expect(
       ROUTES.filter((route) => route.route.startsWith('/office'))
         .map((route) => route.route)
         .sort(),
-    ).toEqual([
-      '/office',
-      '/office/advances',
-      '/office/employees',
-      '/office/employees/[id]',
-      '/office/expenses',
-      '/office/expenses/export',
-      '/office/export',
-      '/office/funding',
-      '/office/funding/export',
-      '/office/pay',
-    ])
+    ).toEqual(['/office', '/office/employees/[id]', '/office/export'])
   })
 
-  it('each funding route asks for `office.funding`, and its CSV says so', () => {
-    const funding = ROUTES.filter((r) => r.route.startsWith('/office/funding'))
-    expect(funding.length).toBe(2)
-    for (const route of funding) {
-      expect(
-        /currentUserCan\('read', 'office\.funding'\)/.test(route.source) ||
-          /officeCsv\([\s\S]*'office\.funding',?\s*\)/.test(route.source),
-        route.file,
-      ).toBe(true)
+  // v11.77: Cash in lives on the Cash book, which OFFICE reaches. So the
+  // guard is on the READ: every `readOfficeFunding(` in the section sits in a
+  // transaction that asks `office.funding`, behind a `currentUserCan` that
+  // asks it first — absent for OFFICE, not hidden (§8 G3).
+  it('the funding is read only behind `office.funding`, in the page and its CSV', () => {
+    const dir = join(APP, '(app)', 'office')
+    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+      .filter((name) => /\.tsx?$/.test(name))
+      .map((name) => ({ name, source: readFileSync(join(dir, name), 'utf8') }))
+    const readers = files.filter((file) =>
+      file.source.includes('readOfficeFunding('),
+    )
+    expect(readers.map((file) => file.name.replace(/\\/g, '/')).sort()).toEqual(
+      ['CashBookTab.tsx', 'export/route.ts'],
+    )
+    for (const file of readers) {
+      expect(file.source, file.name).toMatch(
+        /currentUserCan\('read', 'office\.funding'\)/,
+      )
+      for (const [index] of [
+        ...file.source.matchAll(/readOfficeFunding\(/g),
+      ].map((match) => [match.index])) {
+        const before = file.source.slice(Math.max(0, index! - 120), index)
+        expect(before, file.name).toMatch(
+          /withCurrentOrg\('read', 'office\.funding'/,
+        )
+      }
     }
-    // Overview reads the funding only behind the same permission.
-    const overview = ROUTES.find((r) => r.route === '/office')!
-    expect(overview.source).toMatch(
-      /withCurrentOrg\('read', 'office\.funding'[\s\S]*readOfficeFunding/,
-    )
-    // And the writes ask it too.
-    const actions = readFileSync(
-      join(APP, '(app)', 'office', 'actions.ts'),
-      'utf8',
-    )
-    for (const name of ['saveFundingAction', 'deleteFundingAction']) {
+    // And the writes ask the type's permission — Cash in `office.funding`.
+    const actions = readFileSync(join(dir, 'actions.ts'), 'utf8')
+    for (const name of ['saveRecordAction', 'deleteRecordAction']) {
       const body = actions.slice(actions.indexOf(`function ${name}`))
       expect(body.slice(0, body.indexOf('\n}\n')), name).toMatch(
-        /'office\.funding'/,
+        /cashKindResource\(/,
       )
     }
   })
 
   it('each office route asks for `office`', () => {
-    for (const route of ROUTES.filter(
-      (r) =>
-        r.route.startsWith('/office') && !r.route.startsWith('/office/funding'),
-    )) {
+    for (const route of ROUTES.filter((r) => r.route.startsWith('/office'))) {
       expect(
         /currentUserCan\('read', 'office'\)/.test(route.source) ||
           /officeCsv\(/.test(route.source),

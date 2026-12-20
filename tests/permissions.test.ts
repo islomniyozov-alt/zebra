@@ -465,8 +465,10 @@ describe('navigationFor', () => {
     // EN, RU and FA from the first component. Retrofitting this cost a
     // session on the portal.
     for (const group of navigationFor(session('OWNER'))) {
-      // Dashboard's group is the one drawn under no heading — and no other.
-      if (group.key === 'home') expect(group.labelKey).toBeNull()
+      // Dashboard's and the Dushanbe office's (v11.77) are the groups drawn
+      // under no heading — and no other.
+      if (group.key === 'home' || group.key === 'office')
+        expect(group.labelKey).toBeNull()
       else expect(group.labelKey).toMatch(/^nav\./)
       for (const item of group.items) {
         expect(item.labelKey).toMatch(/^nav\./)

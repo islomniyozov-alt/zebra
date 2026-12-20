@@ -1,7 +1,6 @@
 import { ListSearch } from '@/components/ui/ListSearch'
 import { rowMatches, searchWords } from '@/lib/search-words'
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
 import { currentUserCan, withCurrentOrg } from '@/lib/auth-context'
 import { getLocaleContext } from '@/lib/locale'
 import type { RawParams } from '@/lib/list-view'
@@ -21,8 +20,9 @@ import { formatMinor, tjsToInput } from '@/lib/office-money'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Button } from '@/components/ui/Button'
-import { PageHeader } from '../../_grid/PageHeader'
-import { ActiveToggle, EmployeeForm } from '../OfficeForms'
+import { PageHeader } from '../_grid/PageHeader'
+import { ActiveToggle, EmployeeForm } from './OfficeForms'
+import { OfficeTabs } from './OfficeTabs'
 import {
   formErrors,
   formWords,
@@ -30,26 +30,21 @@ import {
   param,
   searchOf,
   teamLabel,
-} from '../office-page'
+} from './office-page'
 
 // ---------------------------------------------------------------------------
-// DUSHANBE OFFICE → EMPLOYEES (TMS §6.12; DUSHANBE-OFFICE-BRIEF.md §6 R3,
-// R10). The people the office pays — not Zebra users, not drivers. Name,
-// team, the salary in force this month, start date, active, and the running
-// balance through this month from the same `ledgerLines` the ledger shows.
-// Nobody is deleted; a changed salary applies from this month.
+// DUSHANBE OFFICE → THE EMPLOYEES TAB (TMS §6.12 v11.77; DUSHANBE-OFFICE-
+// BRIEF.md §6 R3, R10, §8). The people the office pays — not Zebra users, not
+// drivers. Name, team, title, the salary in force this month, active, and
+// the running balance through this month from the same `ledgerLines` the
+// employee's page shows. Nobody is deleted; a changed salary applies from
+// this month. The name opens the employee, where the month and Record
+// payment live (no Pay page).
 // ---------------------------------------------------------------------------
 
-const PATH = '/office/employees'
+const PATH = '/office'
 
-export default async function OfficeEmployeesPage({
-  searchParams,
-}: {
-  searchParams: Promise<RawParams>
-}) {
-  if (!(await currentUserCan('read', 'office'))) notFound()
-
-  const raw = await searchParams
+export async function EmployeesTab({ raw }: { raw: RawParams }) {
   const { t, locale } = await getLocaleContext()
   const [mayCreate, mayUpdate] = await Promise.all([
     currentUserCan('create', 'office'),
@@ -73,7 +68,7 @@ export default async function OfficeEmployeesPage({
   const listed = data.employees.filter((employee) =>
     rowMatches(
       words,
-      `${employee.name} ${teamName(employee.teamKey, data.teams, label)}`,
+      `${employee.name} ${teamName(employee.teamKey, data.teams, label)} ${employee.title ?? ''}`,
     ),
   )
   const minor = (value: number) => (
@@ -89,7 +84,7 @@ export default async function OfficeEmployeesPage({
       truncate: true,
       render: (row) => (
         <Link
-          href={`${PATH}/${row.id}`}
+          href={`/office/employees/${row.id}`}
           className="text-accent hover:underline"
         >
           {row.name}
@@ -102,19 +97,16 @@ export default async function OfficeEmployeesPage({
       render: (row) => teamName(row.teamKey, data.teams, label),
     },
     {
+      key: 'title',
+      header: t('office.field.title'),
+      truncate: true,
+      render: (row) => row.title ?? '—',
+    },
+    {
       key: 'salary',
       header: t('office.field.salary'),
       align: 'end',
       render: (row) => minor(currentSalary(row, today)),
-    },
-    {
-      key: 'startDate',
-      header: t('office.field.startDate'),
-      render: (row) => (
-        <span className="font-mono" dir="ltr">
-          {row.startDate}
-        </span>
-      ),
     },
     {
       key: 'active',
@@ -137,6 +129,7 @@ export default async function OfficeEmployeesPage({
   const extra = {
     name: t('office.field.name'),
     team: t('office.field.team'),
+    title: t('office.field.title'),
     salary: t('office.field.salary'),
     salaryHint: t('office.field.salaryHint'),
     startDate: t('office.field.startDate'),
@@ -145,7 +138,7 @@ export default async function OfficeEmployeesPage({
   return (
     <>
       <PageHeader
-        title={t('office.employees.title')}
+        title={t('nav.group.office')}
         breadcrumb={[t('nav.group.office'), t('office.employees.title')]}
         action={
           mayCreate ? (
@@ -157,6 +150,7 @@ export default async function OfficeEmployeesPage({
           ) : null
         }
       />
+      <OfficeTabs active="employees" t={t} />
       <ListSearch
         param="q"
         label={t('search.label')}
@@ -169,6 +163,7 @@ export default async function OfficeEmployeesPage({
             id: null,
             name: '',
             team: 'DISPATCH',
+            title: '',
             salary: '',
             startDate: today,
           }}
@@ -188,6 +183,7 @@ export default async function OfficeEmployeesPage({
             id: editing.id,
             name: editing.name,
             team: editing.teamKey,
+            title: editing.title ?? '',
             salary: tjsToInput(
               currentSalary(editing, today) || lastPaidSalary(editing),
             ),

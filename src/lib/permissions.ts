@@ -586,7 +586,10 @@ export interface NavItem {
 
 export interface NavGroup {
   key: string
-  /** `null` for the one group drawn under no heading — Dashboard's (§6.2). */
+  /**
+   * `null` for a group drawn under no heading: Dashboard's (§6.2) and the
+   * Dushanbe office's one item (§6.12 v11.77).
+   */
   labelKey: string | null
   /**
    * The heading's own destination, when the heading is a link (the Dushanbe
@@ -778,18 +781,13 @@ export const NAVIGATION: readonly NavGroup[] = [
   },
   // THE DUSHANBE OFFICE (TMS §6.12). After HR and before Admin. OWNER, ADMIN
   // and OFFICE hold `office:read`; for OFFICE this is the whole sidebar.
+  // ONE ITEM (v11.77, owner's brief 2026-12-20): no heading, no sub-items —
+  // the page's two tabs, Cash book and Employees, are the rest. Lit on the
+  // page and on an employee (the longest href the path sits under).
   {
     key: 'office',
-    labelKey: 'nav.group.office',
-    // THE HEADING IS THE LINK, to Overview (v11.73). `office:read`, as the
-    // four entries under it ask.
-    href: '/office',
-    items: [
-      item('officeExpenses', '/office/expenses', 'office'),
-      item('officeEmployees', '/office/employees', 'office'),
-      item('officeAdvances', '/office/advances', 'office'),
-      item('officePay', '/office/pay', 'office'),
-    ],
+    labelKey: null,
+    items: [item('office', '/office', 'office')],
   },
   {
     key: 'admin',

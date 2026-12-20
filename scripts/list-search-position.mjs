@@ -35,11 +35,8 @@ export const LIST_SEARCH_PAGES = [
   'trailers',
   'users',
   'safety',
-  'office/expenses',
-  'office/funding',
-  'office/employees',
-  'office/advances',
-  'office/pay',
+  // v11.77: one page, two tabs, each a `*Tab.tsx` beside the page.
+  'office',
 ]
 
 /** One route per list page, on the view that carries the bar. */
@@ -58,11 +55,8 @@ export const LIST_SEARCH_ROUTES = [
   '/trailers',
   '/users',
   '/safety',
-  '/office/expenses',
-  '/office/funding',
-  '/office/employees',
-  '/office/advances',
-  '/office/pay',
+  '/office',
+  '/office?tab=employees',
 ]
 
 /** One problem line per page that breaks the rule; none when it holds. */

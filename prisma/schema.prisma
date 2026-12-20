@@ -4847,6 +4847,8 @@ model OfficeStaff {
   name      String
   /// A built-in team code (`OFFICE_TEAMS`) or an `OfficeCustomTeam` id (R10).
   teamKey   String
+  /// Optional (migration 85, TMS §6.12 v11.77): "Dispatcher", "Night updater".
+  title     String?
   active    Boolean  @default(true)
   /// The first month a salary is owed for (brief §6 R3).
   startDate DateTime @db.Date

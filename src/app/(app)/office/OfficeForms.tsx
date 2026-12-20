@@ -16,17 +16,13 @@ import {
   type OfficeCurrencyCode,
   type RateStep,
 } from '@/lib/office-money'
+import type { CashKind } from '@/lib/office'
 import {
   addTeamAction,
-  deleteAdvanceAction,
-  deleteExpenseAction,
-  deleteFundingAction,
-  deletePaymentAction,
-  saveAdvanceAction,
+  deleteRecordAction,
   saveEmployeeAction,
-  saveExpenseAction,
-  saveFundingAction,
   savePaymentAction,
+  saveRecordAction,
   setEmployeeActiveAction,
   setRateAction,
   type OfficeFormState,
@@ -205,233 +201,180 @@ function DateField({
   )
 }
 
-export interface ExpenseValues {
+export interface RecordValues {
+  /** Null for a new record. */
   id: string | null
+  kind: CashKind
   date: string
+  amount: string
+  currency: OfficeCurrencyCode
   category: string
   description: string
   paidTo: string
-  amount: string
-  currency: OfficeCurrencyCode
-}
-
-export function ExpenseForm({
-  title,
-  values,
-  categories,
-  rates,
-  words,
-  extra,
-  errors,
-  back,
-  cancelHref,
-  locale,
-}: {
-  title: string
-  values: ExpenseValues
-  categories: readonly SelectOption[]
-  rates: readonly RateStep[]
-  words: FormWords
-  extra: { category: string; description: string; paidTo: string }
-  errors: Record<string, string>
-  back: string
-  cancelHref: string
-  locale: string
-}) {
-  const [state, action, pending] = useActionState(saveExpenseAction, INITIAL)
-  const [date, setDate] = useState(values.date)
-  return (
-    <form action={action} className={PANEL} aria-label={title}>
-      <h2 className="text-md font-semibold text-ink">{title}</h2>
-      <input type="hidden" name="id" value={values.id ?? ''} />
-      <input type="hidden" name="back" value={back} />
-      <div className={GRID}>
-        <DateField
-          id="office-expense-date"
-          words={words}
-          value={date}
-          onChange={setDate}
-        />
-        <Select
-          id="office-expense-category"
-          label={extra.category}
-          name="category"
-          defaultValue={values.category}
-          options={categories}
-          required
-        />
-        <Input
-          id="office-expense-description"
-          label={extra.description}
-          name="description"
-          defaultValue={values.description}
-          maxLength={500}
-          required
-        />
-        <Input
-          id="office-expense-paid-to"
-          label={extra.paidTo}
-          name="paidTo"
-          defaultValue={values.paidTo}
-          maxLength={200}
-        />
-      </div>
-      <div className={GRID}>
-        <AmountFields
-          idPrefix="office-expense"
-          words={words}
-          rates={rates}
-          date={date}
-          amount={values.amount}
-          currency={values.currency}
-          locale={locale}
-        />
-        <Actions words={words} pending={pending} cancelHref={cancelHref} />
-      </div>
-      <ErrorLine state={state} errors={errors} />
-    </form>
-  )
-}
-
-export interface FundingValues {
-  id: string | null
-  date: string
   broughtBy: string
   note: string
-  amount: string
-  currency: OfficeCurrencyCode
+  staffId: string
+  /** `YYYY-MM`, a salary payment's month. */
+  payMonth: string
 }
 
-/** Cash brought into the office (v11.73, brief §7). OWNER and ADMIN. */
-export function FundingForm({
+export interface RecordLabels {
+  type: string
+  kinds: Record<CashKind, string>
+  category: string
+  description: string
+  paidTo: string
+  broughtBy: string
+  note: string
+  person: string
+  month: string
+  monthHint: string
+}
+
+/**
+ * THE Cash book's one form (v11.77, brief §8 G2): a Type, and the fields that
+ * type has. Every type: date, amount + currency. Edit opens it with the type
+ * fixed. `kinds` is what this session may add — no Cash in for OFFICE (G3).
+ */
+export function RecordForm({
   title,
   values,
+  kinds,
+  categories,
+  people,
   rates,
   words,
-  extra,
+  labels,
   errors,
   back,
   cancelHref,
   locale,
 }: {
   title: string
-  values: FundingValues
+  values: RecordValues
+  kinds: readonly CashKind[]
+  categories: readonly SelectOption[]
+  people: readonly SelectOption[]
   rates: readonly RateStep[]
   words: FormWords
-  extra: { broughtBy: string; note: string }
+  labels: RecordLabels
   errors: Record<string, string>
   back: string
   cancelHref: string
   locale: string
 }) {
-  const [state, action, pending] = useActionState(saveFundingAction, INITIAL)
+  const [state, action, pending] = useActionState(saveRecordAction, INITIAL)
+  const [kind, setKind] = useState<CashKind>(values.kind)
   const [date, setDate] = useState(values.date)
+  const editing = values.id !== null
   return (
     <form action={action} className={PANEL} aria-label={title}>
       <h2 className="text-md font-semibold text-ink">{title}</h2>
       <input type="hidden" name="id" value={values.id ?? ''} />
       <input type="hidden" name="back" value={back} />
+      {editing ? <input type="hidden" name="type" value={kind} /> : null}
       <div className={GRID}>
+        <Select
+          id="office-record-type"
+          label={labels.type}
+          name={editing ? undefined : 'type'}
+          value={kind}
+          disabled={editing}
+          onChange={(event) => {
+            const next = kinds.find((k) => k === event.target.value)
+            if (next) setKind(next)
+          }}
+          options={kinds.map((k) => ({ value: k, label: labels.kinds[k] }))}
+        />
         <DateField
-          id="office-funding-date"
+          id="office-record-date"
           words={words}
           value={date}
           onChange={setDate}
         />
-        <Input
-          id="office-funding-brought-by"
-          label={extra.broughtBy}
-          name="broughtBy"
-          defaultValue={values.broughtBy}
-          maxLength={200}
-        />
-        <Input
-          id="office-funding-note"
-          label={extra.note}
-          name="note"
-          defaultValue={values.note}
-          maxLength={500}
-        />
+        {kind === 'in' ? (
+          <>
+            <Input
+              id="office-record-brought-by"
+              label={labels.broughtBy}
+              name="broughtBy"
+              defaultValue={values.broughtBy}
+              maxLength={200}
+            />
+            <Input
+              id="office-record-note"
+              label={labels.note}
+              name="note"
+              defaultValue={values.note}
+              maxLength={500}
+            />
+          </>
+        ) : null}
+        {kind === 'expense' ? (
+          <>
+            <Select
+              id="office-record-category"
+              label={labels.category}
+              name="category"
+              defaultValue={values.category}
+              options={categories}
+              required
+            />
+            <Input
+              id="office-record-description"
+              label={labels.description}
+              name="description"
+              defaultValue={values.description}
+              maxLength={500}
+              required
+            />
+            <Input
+              id="office-record-paid-to"
+              label={labels.paidTo}
+              name="paidTo"
+              defaultValue={values.paidTo}
+              maxLength={200}
+            />
+          </>
+        ) : null}
+        {kind === 'advance' || kind === 'salary' ? (
+          <>
+            <Select
+              id="office-record-person"
+              label={labels.person}
+              name="staffId"
+              defaultValue={values.staffId}
+              options={[{ value: '', label: '—' }, ...people]}
+              required
+            />
+            {kind === 'salary' ? (
+              <Input
+                id="office-record-month"
+                label={labels.month}
+                name="payMonth"
+                defaultValue={values.payMonth}
+                placeholder={labels.monthHint}
+                required
+              />
+            ) : null}
+            <Input
+              id="office-record-note"
+              label={labels.note}
+              name="note"
+              defaultValue={values.note}
+              maxLength={500}
+            />
+          </>
+        ) : null}
       </div>
       <div className={GRID}>
         <AmountFields
-          idPrefix="office-funding"
+          idPrefix="office-record"
           words={words}
           rates={rates}
           date={date}
           amount={values.amount}
           currency={values.currency}
-          locale={locale}
-        />
-        <Actions words={words} pending={pending} cancelHref={cancelHref} />
-      </div>
-      <ErrorLine state={state} errors={errors} />
-    </form>
-  )
-}
-
-/** A cash advance (brief §6 R5). New only: a wrong one is deleted (R9). */
-export function AdvanceForm({
-  title,
-  today,
-  people,
-  staffId,
-  rates,
-  words,
-  extra,
-  errors,
-  back,
-  cancelHref,
-  locale,
-}: {
-  title: string
-  today: string
-  people: readonly SelectOption[]
-  staffId: string
-  rates: readonly RateStep[]
-  words: FormWords
-  extra: { person: string; note: string }
-  errors: Record<string, string>
-  back: string
-  cancelHref: string
-  locale: string
-}) {
-  const [state, action, pending] = useActionState(saveAdvanceAction, INITIAL)
-  const [date, setDate] = useState(today)
-  return (
-    <form action={action} className={PANEL} aria-label={title}>
-      <h2 className="text-md font-semibold text-ink">{title}</h2>
-      <input type="hidden" name="back" value={back} />
-      <div className={GRID}>
-        <Select
-          id="office-advance-person"
-          label={extra.person}
-          name="staffId"
-          defaultValue={staffId}
-          options={[{ value: '', label: '—' }, ...people]}
-          required
-        />
-        <DateField
-          id="office-advance-date"
-          words={words}
-          value={date}
-          onChange={setDate}
-        />
-        <Input
-          id="office-advance-note"
-          label={extra.note}
-          name="note"
-          maxLength={500}
-        />
-      </div>
-      <div className={GRID}>
-        <AmountFields
-          idPrefix="office-advance"
-          words={words}
-          rates={rates}
-          date={date}
-          amount=""
-          currency="TJS"
           locale={locale}
         />
         <Actions words={words} pending={pending} cancelHref={cancelHref} />
@@ -442,7 +385,7 @@ export function AdvanceForm({
 }
 
 /**
- * Record payment, opened on a Pay row (brief §6 R4, R6): the payment is FOR
+ * Record payment, opened on an employee's month (v11.77; brief §6 R4, R6): the payment is FOR
  * the row's month whatever its date. Prefilled with the remaining amount.
  */
 export function PaymentForm({
@@ -515,6 +458,7 @@ export interface EmployeeValues {
   id: string | null
   name: string
   team: string
+  title: string
   salary: string
   startDate: string
 }
@@ -536,6 +480,7 @@ export function EmployeeForm({
   extra: {
     name: string
     team: string
+    title: string
     salary: string
     salaryHint: string
     startDate: string
@@ -568,6 +513,13 @@ export function EmployeeForm({
           required
         />
         <Input
+          id="office-employee-title"
+          label={extra.title}
+          name="title"
+          defaultValue={values.title}
+          maxLength={200}
+        />
+        <Input
           id="office-employee-salary"
           label={extra.salary}
           name="salary"
@@ -591,13 +543,6 @@ export function EmployeeForm({
   )
 }
 
-const DELETES = {
-  expense: deleteExpenseAction,
-  advance: deleteAdvanceAction,
-  payment: deletePaymentAction,
-  funding: deleteFundingAction,
-} as const
-
 /** Delete, asked once (§6.12). Soft: the row leaves every list and total. */
 export function DeleteRow({
   kind,
@@ -607,14 +552,14 @@ export function DeleteRow({
   confirm,
   errors,
 }: {
-  kind: keyof typeof DELETES
+  kind: CashKind
   id: string
   back: string
   label: string
   confirm: string
   errors: Record<string, string>
 }) {
-  const [state, action, pending] = useActionState(DELETES[kind], INITIAL)
+  const [state, action, pending] = useActionState(deleteRecordAction, INITIAL)
   return (
     <form
       action={action}
@@ -624,6 +569,7 @@ export function DeleteRow({
       className="inline-flex items-center gap-z1"
     >
       <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="type" value={kind} />
       <input type="hidden" name="back" value={back} />
       <Button type="submit" variant="ghost" size="compact" disabled={pending}>
         {label}
