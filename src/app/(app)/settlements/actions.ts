@@ -18,7 +18,12 @@ import { normalizeTypedDate, utcMidnight } from '@/lib/typed-date'
 import { addTripsToSettlement } from '@/lib/statement-workbench'
 import { sendStatementToDriver } from '@/lib/statement-send'
 import { refreshTotals } from '@/lib/settlements'
-import { addStatementCharge } from '@/lib/batch-charges'
+import {
+  addAdjustmentToNext,
+  addStatementCharge,
+  type ChargeDirection,
+} from '@/lib/batch-charges'
+import { unpostStatement } from '@/lib/statement-post'
 import { SETTLEMENT_BATCH_TIMEOUT_MS } from '@/lib/settlement-batch'
 import { SETTLEMENT_INITIAL, type SettlementState } from './settlement-state'
 import type {
@@ -66,7 +71,17 @@ const ERRORS: Record<string, MessageKey> = {
   no_batch: 'settlements.error.notFound',
   not_unposted: 'settlements.error.notDraft',
   no_statements: 'settlements.error.notFound',
+  // UNPOST AND ADJUST (TMS §6.2.10 part 10).
+  imported: 'settlements.error.imported',
+  paid: 'settlements.error.paidUseAdjustment',
+  not_posted: 'settlements.error.notPosted',
+  not_paid: 'settlements.error.notPaid',
 }
+
+const chargeDirectionFrom = (formData: FormData): ChargeDirection =>
+  String(formData.get('direction') ?? '') === 'addition'
+    ? 'addition'
+    : 'deduction'
 
 const fail = (reason: string, loadNumbers: string[] = []): SettlementState => ({
   ...SETTLEMENT_INITIAL,
@@ -333,6 +348,7 @@ export async function addStatementDeductionAction(
         type: text(formData, 'type'),
         description: text(formData, 'description'),
         amountCents,
+        direction: chargeDirectionFrom(formData),
       }),
     { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
   )
@@ -344,4 +360,65 @@ export async function addStatementDeductionAction(
       ? `/settlements/${outcome.settlementId}?tab=oneTime`
       : `/settlements/batches/${batchId}`,
   )
+}
+
+/**
+ * UNPOST (TMS §6.2.10 part 10): Posted back to Unposted, by whoever may post.
+ * `unpostStatement` decides. The statement keeps its id, so the page reloads
+ * in place.
+ */
+export async function unpostStatementAction(
+  settlementId: string,
+  _previous: SettlementState,
+  _formData: FormData,
+): Promise<SettlementState> {
+  const outcome = await withCurrentOrg('approve', 'settlement', (tx, session) =>
+    unpostStatement(tx, settlementId, session.userId),
+  )
+  if (!outcome.ok) return fail(outcome.reason)
+  revalidatePath(`/settlements/${settlementId}`)
+  revalidatePath('/payroll/statements')
+  revalidatePath('/payroll/batches')
+  return SETTLEMENT_INITIAL
+}
+
+/**
+ * ADD ADJUSTMENT TO NEXT STATEMENT (TMS §6.2.10 part 10), on a Paid statement.
+ * `addAdjustmentToNext` decides. It lands on the driver's next Unposted
+ * statement when there is one; otherwise it waits for the next batch, and the
+ * form says so (`createdId: 'waiting'`).
+ */
+export async function addAdjustmentAction(
+  settlementId: string,
+  _previous: SettlementState,
+  formData: FormData,
+): Promise<SettlementState> {
+  let amountCents: number
+  try {
+    amountCents = parseMoneyToCents(text(formData, 'amount'))
+  } catch (error) {
+    if (!(error instanceof MoneyFormatError)) throw error
+    return fail('bad_amount')
+  }
+  const outcome = await withCurrentOrg(
+    'update',
+    'settlement',
+    (tx) =>
+      addAdjustmentToNext(tx, {
+        settlementId,
+        direction: chargeDirectionFrom(formData),
+        type: text(formData, 'type'),
+        description: text(formData, 'description'),
+        amountCents,
+      }),
+    { timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS },
+  )
+  if (!outcome.ok) return fail(outcome.reason)
+  revalidatePath('/payroll/statements')
+  revalidatePath('/payroll/charges')
+  if (outcome.landedOn) {
+    redirect(`/settlements/${outcome.landedOn}?tab=oneTime`)
+  }
+  revalidatePath(`/settlements/${settlementId}`)
+  return { ...SETTLEMENT_INITIAL, createdId: 'waiting' }
 }

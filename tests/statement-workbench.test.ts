@@ -588,7 +588,11 @@ describe('every path out of DRAFT mints a number', () => {
   })
 
   it('finaliseBatch already did, and still does', () => {
-    expect(batchLib).toMatch(/const statementNumber = statementNumberOf\(/)
+    // A PLACEHOLDER IS REPLACED, A REAL NUMBER KEPT (§6.2.10 part 10): an
+    // unposted statement finalised again keeps the number it was posted under.
+    expect(batchLib).toMatch(
+      /const statementNumber = isPlaceholderNumber\(settlement\.settlementNumber\)\s*\?\s*statementNumberOf\(/,
+    )
   })
 })
 

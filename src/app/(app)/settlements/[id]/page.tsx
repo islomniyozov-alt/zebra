@@ -19,7 +19,8 @@ import {
   statementTabOf,
   type LineTab,
 } from '@/lib/statement-tabs'
-import { BATCH_CHARGE_TYPES } from '@/lib/batch-charges'
+import { ADDITION_TYPES, BATCH_CHARGE_TYPES } from '@/lib/batch-charges'
+import { AdjustNextStatement } from './AdjustNextStatement'
 import type { RawParams } from '@/lib/list-view'
 import { Tabs } from '@/components/ui/Tabs'
 import { AddStatementDeduction } from './AddStatementDeduction'
@@ -44,6 +45,7 @@ import {
   Recalculate,
   MarkPaid,
   SendToDriver,
+  Unpost,
   VoidSettlement,
 } from './SettlementActions'
 import type {
@@ -176,6 +178,11 @@ const ERROR_KEYS: MessageKey[] = [
   'settlements.error.mailMisconfigured',
   // ADD DEDUCTION on a batch statement (§6.2.10 part 7 step 4).
   'deduction.error.unknownType',
+  // UNPOST AND ADJUST (§6.2.10 part 10).
+  'settlements.error.imported',
+  'settlements.error.paidUseAdjustment',
+  'settlements.error.notPosted',
+  'settlements.error.notPaid',
 ]
 
 export default async function SettlementPage({
@@ -666,6 +673,20 @@ export default async function SettlementPage({
                 }}
               />
             ) : null}
+            {/* UNPOST (§6.2.10 part 10): a Posted statement, for whoever may
+             * post, never imported history and never Paid. */}
+            {settlement.status === 'APPROVED' &&
+            mayApprove &&
+            !settlement.imported ? (
+              <Unpost
+                settlementId={settlement.id}
+                translate={translate}
+                labels={{
+                  unpost: t('statement.unpost'),
+                  hint: t('statement.unpostHint'),
+                }}
+              />
+            ) : null}
             {/* ADD DEDUCTION IS A JUMP to the one control, on the One-time
              * tab — a toolbar copy would be a second control writing the same
              * rows. */}
@@ -1109,21 +1130,41 @@ export default async function SettlementPage({
 
             {tab === 'oneTime' ? (
               <>
+                {/* ADD ADDITION AND ADD DEDUCTION (§6.2.10 part 10), on any
+                 * Unposted statement, one just unposted included. */}
                 {mayAddCharge && settlement.batchId ? (
-                  <AddStatementDeduction
-                    settlementId={settlement.id}
-                    batchId={settlement.batchId}
-                    types={BATCH_CHARGE_TYPES}
-                    translate={translate}
-                    labels={{
-                      heading: t('statement.deduction.heading'),
-                      hint: t('statement.deduction.hint'),
-                      type: t('batch.deduction.type'),
-                      description: t('batch.deduction.description'),
-                      amount: t('batch.deduction.amount'),
-                      add: t('settlements.add'),
-                    }}
-                  />
+                  <>
+                    <AddStatementDeduction
+                      settlementId={settlement.id}
+                      batchId={settlement.batchId}
+                      direction="addition"
+                      types={ADDITION_TYPES}
+                      translate={translate}
+                      labels={{
+                        heading: t('statement.addition.heading'),
+                        hint: t('statement.addition.hint'),
+                        type: t('batch.deduction.type'),
+                        description: t('batch.deduction.description'),
+                        amount: t('batch.deduction.amount'),
+                        add: t('settlements.add'),
+                      }}
+                    />
+                    <AddStatementDeduction
+                      settlementId={settlement.id}
+                      batchId={settlement.batchId}
+                      direction="deduction"
+                      types={BATCH_CHARGE_TYPES}
+                      translate={translate}
+                      labels={{
+                        heading: t('statement.deduction.heading'),
+                        hint: t('statement.deduction.hint'),
+                        type: t('batch.deduction.type'),
+                        description: t('batch.deduction.description'),
+                        amount: t('batch.deduction.amount'),
+                        add: t('settlements.add'),
+                      }}
+                    />
+                  </>
                 ) : null}
                 {deductionTable(linesOn('oneTime'), t('statement.tab.oneTime'))}
                 {/* THE ADD-ROWS, on a statement with no batch only: nothing
@@ -1192,6 +1233,60 @@ export default async function SettlementPage({
               </div>
             ) : null}
           </section>
+
+          {/* HISTORY (§6.2.10 part 10): who posted, unposted and paid it,
+           * and when, from the audit log. */}
+          {settlement.history.length > 0 ? (
+            <section
+              className="rounded-card border border-border bg-surface px-z4 py-z3"
+              data-statement-history
+            >
+              <h3 className="text-xs uppercase tracking-[0.04em] text-ink-2">
+                {t('statement.history')}
+              </h3>
+              <ul className="mt-z1 flex flex-col gap-z1 text-sm text-ink">
+                {settlement.history.map((event, index) => (
+                  <li key={index}>
+                    {t(`statement.history.${event.kind}` as MessageKey)}
+                    {' · '}
+                    <span className="text-ink-2">
+                      {event.actor ?? t('statement.history.nobody')}
+                    </span>
+                    {' · '}
+                    <span className="font-mono tabular-nums text-ink-2">
+                      {event.at.toISOString().slice(0, 16).replace('T', ' ')}{' '}
+                      UTC
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {/* ADD ADJUSTMENT TO NEXT STATEMENT (§6.2.10 part 10): Paid is
+           * never unposted; a correction goes on the next Unposted one. */}
+          {settlement.status === 'PAID' && mayEdit && !settlement.imported ? (
+            <section className="rounded-card border border-border bg-surface p-z4">
+              <AdjustNextStatement
+                settlementId={settlement.id}
+                additionTypes={ADDITION_TYPES}
+                deductionTypes={BATCH_CHARGE_TYPES}
+                translate={translate}
+                labels={{
+                  heading: t('statement.adjust.heading'),
+                  hint: t('statement.adjust.hint'),
+                  direction: t('statement.adjust.direction'),
+                  addition: t('statement.adjust.addition'),
+                  deduction: t('statement.adjust.deduction'),
+                  type: t('batch.deduction.type'),
+                  description: t('batch.deduction.description'),
+                  amount: t('batch.deduction.amount'),
+                  add: t('statement.adjust.add'),
+                  waiting: t('statement.adjust.waiting'),
+                }}
+              />
+            </section>
+          ) : null}
 
           {settlement.status === 'APPROVED' && mayEdit ? (
             <section className="rounded-card border border-border bg-surface p-z4">

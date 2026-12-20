@@ -7,6 +7,7 @@ import type {
   SettlementStatus,
 } from '@/generated/prisma/client'
 import type { TenantReader } from './tenancy'
+import { statementHistory, type StatementEvent } from './statement-post'
 import { asDate, asNumber } from './sql-json'
 import { keyFor, type StoredColumnRow } from './grid-columns'
 import type { FuelAndTolls, StatementNeighbours } from './statement-workbench'
@@ -60,6 +61,10 @@ export interface SettlementPageSettlement {
   batchId: string | null
   /** The statement's notes, for the Attachments & notes tab (step 4). */
   notes: string | null
+  /** Imported from Datatruck: history, read-only (§6.2.10 part 9). */
+  imported: boolean
+  /** Posted, Unposted, Posted again, Paid — who and when (part 10). */
+  history: StatementEvent[]
   company: { name: string }
   driver: {
     id: string
@@ -158,6 +163,7 @@ interface HeadRow {
   fuel_rows: Json[]
   toll_rows: Json[]
   fuel: Json | null
+  history: Json[]
   columns: StoredColumnRow | null
   prev_in_batch: { id: string; settlementNumber: string } | null
   next_in_batch: { id: string; settlementNumber: string } | null
@@ -182,7 +188,13 @@ export async function readSettlementPageHead(
              (SELECT json_build_object('id', b.id, 'batchNumber', b."batchNumber",
                        'status', b.status::text, 'statementDate', b."statementDate",
                        'checkDate', b."checkDate")
-                FROM "SettlementBatch" b WHERE b.id = s."batchId") AS batch_row
+                FROM "SettlementBatch" b WHERE b.id = s."batchId") AS batch_row,
+             -- HISTORY IS READ-ONLY (§6.2.10 parts 9 and 10): imported from
+             -- Datatruck, the statement or its batch.
+             (s."importedFrom" IS NOT NULL OR EXISTS (
+                SELECT 1 FROM "SettlementBatch" b
+                 WHERE b.id = s."batchId" AND b."importedFrom" IS NOT NULL))
+               AS is_imported
         FROM "Settlement" s
         JOIN "Company" c ON c.id = s."companyId"
         JOIN "Driver" d ON d.id = s."driverId"
@@ -259,6 +271,19 @@ export async function readSettlementPageHead(
             AND e."incurredAt" <= s."periodEnd") AS deducted_cents
         FROM s
     ),
+    -- WHO POSTED, UNPOSTED AND PAID IT, AND WHEN (§6.2.10 part 10): the
+    -- audit log already holds every status change with its person.
+    history AS (
+      SELECT a."createdAt" AS at,
+             a.changes -> 'status' ->> 'from' AS from_status,
+             a.changes -> 'status' ->> 'to' AS to_status,
+             COALESCE(NULLIF(btrim(u.name), ''), u.email) AS actor
+        FROM "AuditLog" a
+        LEFT JOIN "User" u ON u.id = a."userId"
+       WHERE a."entityType" = 'Settlement'
+         AND a."entityId" = (SELECT id FROM s)
+         AND a.changes -> 'status' IS NOT NULL
+    ),
     columns AS (
       SELECT p."value", p."organizationId" FROM "UserPreference" p
        WHERE p."userId" = ${input.userId}
@@ -301,6 +326,8 @@ export async function readSettlementPageHead(
            (SELECT COALESCE(json_agg(x ORDER BY x."incurredAt", x.id), '[]'::json)
               FROM toll_rows x) AS toll_rows,
            (SELECT row_to_json(x) FROM fuel x) AS fuel,
+           (SELECT COALESCE(json_agg(x ORDER BY x.at), '[]'::json)
+              FROM history x) AS history,
            (SELECT row_to_json(x) FROM columns x) AS columns,
            (SELECT row_to_json(x) FROM prev_in_batch x) AS prev_in_batch,
            (SELECT row_to_json(x) FROM next_in_batch x) AS next_in_batch,
@@ -335,6 +362,15 @@ export async function readSettlementPageHead(
     payoutDate: asDate(s.payoutDate),
     batchId: (s.batchId as string | null) ?? null,
     notes: (s.notes as string | null) ?? null,
+    imported: s.is_imported === true,
+    history: statementHistory(
+      row.history.map((h) => ({
+        at: date(h.at),
+        from: (h.from_status as string | null) ?? null,
+        to: (h.to_status as string | null) ?? null,
+        actor: (h.actor as string | null) ?? null,
+      })),
+    ),
     company: { name: s.company_name as string },
     driver: s.driver_row as SettlementPageSettlement['driver'],
     _count: { documents: asNumber(s.documents) },

@@ -581,11 +581,18 @@ describe('a batch takes only its own authority’s one-off charges (MONEY-DESIGN
       engine.indexOf('tx.settlementCharge.findMany({') + 300,
     )
     expect(reader).toContain('...chargeScopeWhere(input.companyId ?? null)')
-    const mark = engine.slice(
-      engine.indexOf('await tx.settlementCharge.updateMany({'),
-      engine.indexOf('await tx.settlementCharge.updateMany({') + 300,
-    )
-    expect(mark).toContain('...chargeScopeWhere(batch.companyId)')
+    // THE MARK-AS-TAKEN IS POST'S LEDGER STEP since v11.78 (§6.2.10 part
+    // 10), which Finalise and a single Post share — and Unpost's release asks
+    // the same scope, so it frees exactly what Post took.
+    const post = readFileSync('src/lib/statement-post.ts', 'utf8')
+    const marks = post.split('await tx.settlementCharge.updateMany({').slice(1)
+    expect(marks.length).toBe(2)
+    for (const mark of marks) {
+      expect(mark.slice(0, 300)).toContain(
+        '...chargeScopeWhere(batch.companyId)',
+      )
+    }
+    expect(engine).not.toContain('await tx.settlementCharge.updateMany({')
     // No second spelling of the scope anywhere in the engine.
     expect(engine).not.toMatch(/companyId: null \}, \{ companyId/)
   })

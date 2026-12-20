@@ -3,6 +3,7 @@ import { syncBatchStatus, type StatementVote } from './batch-status'
 import { settleableUpTo } from './settlements'
 import { batchLowerBound, readCarryOverFloor } from './payroll-cutover'
 import { chargeScopeWhere } from './charge-scope'
+import { applyPostEffects } from './statement-post'
 import {
   allocateSeries,
   batchNumberOf,
@@ -971,6 +972,23 @@ export async function refreshDraft(
   // refresh after a single approve would have destroyed a posted statement.
   // Their trips stay out of the rebuild by the rule that already exists: a load
   // carrying a settlement line is not settleable.
+  //
+  // ── AN UNPOSTED STATEMENT KEEPS ITS ID AND NUMBER (§6.2.10 part 10) ────
+  //
+  // A draft with a real number is one that was posted and then unposted. It
+  // is rebuilt like any draft — its figures are recomputed — but under the id
+  // its links, its audit history and the office's open tab already carry, and
+  // under the number it was issued with. A placeholder draft is rebuilt fresh.
+  const kept = new Map(
+    (
+      await tx.settlement.findMany({
+        where: { batchId, status: 'DRAFT' },
+        select: { id: true, driverId: true, settlementNumber: true },
+      })
+    )
+      .filter((row) => !isPlaceholderNumber(row.settlementNumber))
+      .map((row) => [row.driverId, row]),
+  )
   await tx.settlement.deleteMany({ where: { batchId, status: 'DRAFT' } })
 
   // ── THE SCOPE AND THE EXCLUSIONS COME OFF THE BATCH ───────────────────
@@ -1008,8 +1026,10 @@ export async function refreshDraft(
   // was fed — no second query.
   const typeOf = new Map(drivers.map((row) => [row.driverId, row.driverType]))
   for (const settlement of result.settlements) {
+    const keep = kept.get(settlement.driverId)
     await tx.settlement.create({
       data: {
+        ...(keep ? { id: keep.id } : {}),
         organizationId: batch.organizationId,
         // THE LETTERHEAD, not the batch's company — the batch has none. By
         // ruling this is the authority that owns the truck the settlement is
@@ -1020,7 +1040,10 @@ export async function refreshDraft(
         driverType: typeOf.get(settlement.driverId) ?? null,
         // NO NUMBER ON A DRAFT. A number issued to something that may never
         // exist is a gap in a series nobody can explain later.
-        settlementNumber: draftNumberFor(batch.id, settlement.driverId),
+        // An unposted statement's own number, kept (above).
+        settlementNumber:
+          keep?.settlementNumber ??
+          draftNumberFor(batch.id, settlement.driverId),
         periodStart: period.start,
         periodEnd: period.end,
         unitNumber: settlement.unitNumber,
@@ -1153,89 +1176,35 @@ export async function finaliseBatch(
   const settlements = await tx.settlement.findMany({
     where: { batchId, status: 'DRAFT' },
     orderBy: { createdAt: 'asc' },
-    select: { id: true, driverId: true, deductionLines: true },
+    select: {
+      id: true,
+      driverId: true,
+      settlementNumber: true,
+      deductionLines: true,
+    },
   })
 
   for (const settlement of settlements) {
-    const statementNumber = statementNumberOf(
-      await allocateSeries(tx, batch.organizationId, STATEMENT_SERIES),
-    )
+    // AN UNPOSTED STATEMENT KEEPS THE NUMBER IT WAS POSTED UNDER (§6.2.10
+    // part 10): ST-005301 unposted and posted again is still ST-005301, not a
+    // second name for one document. Only a placeholder is replaced.
+    const statementNumber = isPlaceholderNumber(settlement.settlementNumber)
+      ? statementNumberOf(
+          await allocateSeries(tx, batch.organizationId, STATEMENT_SERIES),
+        )
+      : settlement.settlementNumber
     await tx.settlement.update({
       where: { id: settlement.id },
       data: { settlementNumber: statementNumber, status: 'APPROVED' },
     })
 
-    // ESCROW MOVES AT FINAL AND ONLY AT FINAL. A draft that incremented the
-    // ledger would let refreshing a draft three times hold three weeks of
-    // escrow off one week's pay.
-    const escrow = settlement.deductionLines
-      .filter((line) => line.type === 'Escrow')
-      .reduce((sum, line) => sum + Math.abs(line.totalCents), 0)
-    if (escrow > 0) {
-      await tx.driverEscrowEntry.create({
-        data: {
-          organizationId: batch.organizationId,
-          driverId: settlement.driverId,
-          amountCents: escrow,
-          settlementId: settlement.id,
-          occurredAt: batch.periodEnd,
-        },
-      })
-    }
-  }
-
-  // The one-offs this batch took are marked so no later batch takes them again
-  // — and ONLY those: another authority's charge for the same driver is not
-  // this batch's to settle (MONEY-DESIGN §4, 2026-11-18; the reader's own
-  // predicate).
-  await tx.settlementCharge.updateMany({
-    where: {
-      driverId: { in: settlements.map((row) => row.driverId) },
-      settledAt: null,
-      appliesOn: { gte: batch.periodStart, lte: batch.periodEnd },
-      ...chargeScopeWhere(batch.companyId),
-    },
-    data: { settledAt: new Date() },
-  })
-
-  // ── THE FUEL AND TOLL TRANSACTIONS THIS BATCH CHARGED ─────────────────
-  //
-  // §6.2.3: pending and added are states of the transaction, not two tables.
-  // `settlementId` is the record that a row has been charged once, and it is
-  // what stops a later batch charging it again — `batchInputForOrg` reads only
-  // rows where it is null.
-  //
-  // AT FINAL AND ONLY AT FINAL, the same rule as escrow one block up and for
-  // the same reason inverted: a draft that claimed its transactions would make
-  // the NEXT refresh of that same draft find nothing and drop the line it had
-  // just printed. Refreshing a draft three times would leave the fuel charge
-  // on the first pass and gone from the third.
-  //
-  // PER SETTLEMENT, so the row points at the statement that charged it rather
-  // than at the batch — a driver asking which statement took a fill-up is
-  // asking about one document.
-  for (const settlement of settlements) {
-    const claim = {
-      driverId: settlement.driverId,
-      deletedAt: null,
-      settlementId: null,
-    }
-    await Promise.all([
-      tx.fuelTransaction.updateMany({
-        where: {
-          ...claim,
-          purchasedAt: { gte: batch.periodStart, lte: batch.periodEnd },
-        },
-        data: { settlementId: settlement.id },
-      }),
-      tx.tollTransaction.updateMany({
-        where: {
-          ...claim,
-          incurredAt: { gte: batch.periodStart, lte: batch.periodEnd },
-        },
-        data: { settlementId: settlement.id },
-      }),
-    ])
+    // ESCROW, THE CHARGES TAKEN, THE FUEL AND TOLLS CLAIMED — AT POST AND ONLY
+    // AT POST, per statement, by the ONE step a single Post runs too (§6.2.10
+    // part 10, `statement-post.ts`). A draft that claimed its transactions
+    // would make the next refresh of that same draft find nothing and drop the
+    // line it had just printed; a draft that moved escrow would hold three
+    // weeks of escrow off one week's pay after three refreshes.
+    await applyPostEffects(tx, batch, settlement)
   }
 
   // THE NUMBER IS WRITTEN HERE; THE STATUS IS DERIVED, NOT SET. Every

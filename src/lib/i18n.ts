@@ -116,7 +116,7 @@ const en = {
   'statement.tab.toll': 'Toll',
   'statement.tab.balances': 'Balances',
   'statement.tab.recurring': 'Recurring',
-  'statement.tab.oneTime': 'One-time',
+  'statement.tab.oneTime': 'Additions & deductions',
   'statement.tab.attachments': 'Attachments & notes',
   'statement.col.date': 'Date',
   'statement.col.vendor': 'Vendor',
@@ -132,11 +132,39 @@ const en = {
   'statement.empty.toll': 'No toll expenses for this driver in this period.',
   'statement.empty.balances': 'No escrow on this statement.',
   'statement.empty.recurring': 'No recurring deductions on this statement.',
-  'statement.empty.oneTime': 'No one-time charges on this statement.',
+  'statement.empty.oneTime': 'No additions or deductions on this statement.',
   'statement.notes': 'Notes',
   'statement.noNotes': 'No notes.',
   'statement.documents': 'Documents',
   'statement.deduction.heading': 'Add deduction',
+  'statement.addition.heading': 'Add addition',
+  'statement.addition.hint':
+    'Money to the driver on this statement; the draft is recomputed.',
+  'statement.unpost': 'Unpost',
+  'statement.unpostHint':
+    'Back to Unposted: editable again, same number. Post it again when done.',
+  'statement.history': 'History',
+  'statement.history.posted': 'Posted',
+  'statement.history.reposted': 'Posted again',
+  'statement.history.unposted': 'Unposted',
+  'statement.history.paid': 'Paid',
+  'statement.history.nobody': 'no signed-in user',
+  'statement.adjust.heading': 'Add adjustment to next statement',
+  'statement.adjust.hint':
+    'Paid cannot change. This goes on the driver’s next Unposted statement, referring back to this one.',
+  'statement.adjust.direction': 'Kind',
+  'statement.adjust.addition': 'Addition',
+  'statement.adjust.deduction': 'Deduction',
+  'statement.adjust.add': 'Add adjustment',
+  'statement.adjust.waiting':
+    'Saved. The driver has no Unposted statement yet; the next batch takes it.',
+  'settlements.error.imported':
+    'Imported from Datatruck — history, not editable.',
+  'settlements.error.paidUseAdjustment':
+    'A Paid statement cannot be unposted. Add an adjustment to the next statement instead.',
+  'settlements.error.notPosted': 'Only a Posted statement can be unposted.',
+  'settlements.error.notPaid':
+    'Only a Paid statement takes an adjustment; unpost a Posted one instead.',
   'statement.deduction.hint':
     'A one-time charge on this statement’s batch; the draft is recomputed.',
   'workbench.sendToDriver': 'Send to driver',
@@ -3991,7 +4019,7 @@ const ru: Dictionary = {
   'statement.tab.toll': 'Платные дороги',
   'statement.tab.balances': 'Балансы',
   'statement.tab.recurring': 'Регулярные',
-  'statement.tab.oneTime': 'Разовые',
+  'statement.tab.oneTime': 'Начисления и удержания',
   'statement.tab.attachments': 'Вложения и заметки',
   'statement.col.date': 'Дата',
   'statement.col.vendor': 'Поставщик',
@@ -4006,11 +4034,39 @@ const ru: Dictionary = {
   'statement.empty.toll': 'У водителя нет платных дорог за этот период.',
   'statement.empty.balances': 'В этом расчёте нет эскроу.',
   'statement.empty.recurring': 'В этом расчёте нет регулярных удержаний.',
-  'statement.empty.oneTime': 'В этом расчёте нет разовых начислений.',
+  'statement.empty.oneTime': 'В этом расчёте нет начислений и удержаний.',
   'statement.notes': 'Заметки',
   'statement.noNotes': 'Заметок нет.',
   'statement.documents': 'Документы',
   'statement.deduction.heading': 'Добавить удержание',
+  'statement.addition.heading': 'Добавить начисление',
+  'statement.addition.hint':
+    'Выплата водителю в этом расчёте; черновик пересчитывается.',
+  'statement.unpost': 'Отменить проведение',
+  'statement.unpostHint':
+    'Вернуть в непроведённые: снова можно править, номер тот же. Затем провести снова.',
+  'statement.history': 'История',
+  'statement.history.posted': 'Проведён',
+  'statement.history.reposted': 'Проведён снова',
+  'statement.history.unposted': 'Проведение отменено',
+  'statement.history.paid': 'Оплачен',
+  'statement.history.nobody': 'без пользователя',
+  'statement.adjust.heading': 'Корректировка в следующий расчёт',
+  'statement.adjust.hint':
+    'Оплаченный расчёт не меняется. Корректировка попадёт в следующий непроведённый расчёт водителя со ссылкой на этот.',
+  'statement.adjust.direction': 'Вид',
+  'statement.adjust.addition': 'Начисление',
+  'statement.adjust.deduction': 'Удержание',
+  'statement.adjust.add': 'Добавить корректировку',
+  'statement.adjust.waiting':
+    'Сохранено. У водителя пока нет непроведённого расчёта; её возьмёт следующая партия.',
+  'settlements.error.imported':
+    'Импортировано из Datatruck — история, не редактируется.',
+  'settlements.error.paidUseAdjustment':
+    'Оплаченный расчёт нельзя вернуть. Добавьте корректировку в следующий расчёт.',
+  'settlements.error.notPosted': 'Отменить можно только проведённый расчёт.',
+  'settlements.error.notPaid':
+    'Корректировка — только для оплаченного расчёта; проведённый можно отменить.',
   'statement.deduction.hint':
     'Разовое удержание в партии этого расчёта; черновик пересчитывается.',
   'workbench.sendToDriver': 'Отправить водителю',

@@ -6,6 +6,7 @@ import type {
   PaymentMethod,
 } from '@/generated/prisma/client'
 import { syncBatchStatus } from './batch-status'
+import { applyPostEffects } from './statement-post'
 import type { TxClient } from './tenancy'
 import { lastFullWeekEnding } from './settings'
 import { allocateNumber } from './counters'
@@ -968,6 +969,7 @@ export async function approveSettlement(
     select: {
       id: true,
       batchId: true,
+      driverId: true,
       status: true,
       netCents: true,
       organizationId: true,
@@ -1002,6 +1004,30 @@ export async function approveSettlement(
       approvedAt: new Date(),
     },
   })
+  // THE SAME LEDGER STEP AS FINALISE (§6.2.10 part 10, v11.78): escrow moved,
+  // charges taken, fuel and tolls claimed. Before it a statement posted on its
+  // own did none of that, so Unpost would have had nothing to undo and the
+  // escrow ledger never heard of it.
+  if (settlement.batchId) {
+    const batch = await tx.settlementBatch.findFirstOrThrow({
+      where: { id: settlement.batchId },
+      select: {
+        organizationId: true,
+        companyId: true,
+        periodStart: true,
+        periodEnd: true,
+      },
+    })
+    const lines = await tx.settlementDeductionLine.findMany({
+      where: { settlementId: settlement.id },
+      select: { type: true, totalCents: true },
+    })
+    await applyPostEffects(tx, batch, {
+      id: settlement.id,
+      driverId: settlement.driverId,
+      deductionLines: lines,
+    })
+  }
   // THE BATCH FOLLOWS (§6.2.10 part 3): the last single approve is what
   // finalises a batch, and the person who pressed it is who finalised it.
   if (settlement.batchId) {

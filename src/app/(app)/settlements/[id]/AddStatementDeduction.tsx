@@ -8,6 +8,8 @@ import { SETTLEMENT_INITIAL, type SettlementState } from '../settlement-state'
 interface Props {
   settlementId: string
   batchId: string
+  /** Add addition or Add deduction (§6.2.10 part 10). */
+  direction: 'addition' | 'deduction'
   types: readonly string[]
   labels: {
     heading: string
@@ -32,6 +34,7 @@ interface Props {
 export function AddStatementDeduction({
   settlementId,
   batchId,
+  direction,
   types,
   labels,
   translate,
@@ -43,13 +46,14 @@ export function AddStatementDeduction({
   return (
     <form
       action={act}
-      id="charges-to-add"
+      id={direction === 'addition' ? 'additions-to-add' : 'charges-to-add'}
       className="flex scroll-mt-z4 flex-col gap-z2 border-b border-border px-z4 py-z3"
     >
       <div className="flex flex-wrap items-baseline gap-z3">
         <h3 className="text-sm font-medium text-ink">{labels.heading}</h3>
         <p className="text-xs text-ink-3">{labels.hint}</p>
       </div>
+      <input type="hidden" name="direction" value={direction} />
       <div className="flex flex-wrap items-center gap-z2">
         <label className="flex items-center gap-z2 text-xs text-ink-2">
           {labels.type}

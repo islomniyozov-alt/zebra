@@ -42,6 +42,26 @@ export const BATCH_CHARGE_TYPES = KNOWN_DEDUCTION_TYPES.filter(
   (type) => !(BEHAVIOURAL_DEDUCTION_TYPES as readonly string[]).includes(type),
 )
 
+/**
+ * WHAT ADD ADDITION OFFERS (§6.2.10 part 10, v11.78): money TO the driver,
+ * stored as a positive charge, which the engine prints as other pay — under
+ * Datatruck's own heading, Other Pay, on the PDF. NOT `Reimbursement`: the
+ * engine folds that label into its own summary row and stores no line for
+ * it, so an addition of that type would be on nobody's screen.
+ */
+export const ADDITION_TYPES = [
+  'Bonus',
+  'Detention',
+  'Layover',
+  'Other',
+] as const
+
+export type ChargeDirection = 'addition' | 'deduction'
+
+/** The labels a direction offers. */
+export const typesFor = (direction: ChargeDirection): readonly string[] =>
+  direction === 'addition' ? ADDITION_TYPES : BATCH_CHARGE_TYPES
+
 export type BatchChargeFailure =
   | 'not_found'
   | 'not_draft'
@@ -65,19 +85,22 @@ export interface BatchChargeInput {
   settlementIds: readonly string[]
   type: string
   description: string
-  /** What the office typed, POSITIVE: the amount that comes off. */
+  /** What the office typed, POSITIVE: the amount that comes off — or, for an
+   * addition, the amount paid. */
   amountCents: number
+  /** Deduction unless said otherwise (§6.2.10 part 10). */
+  direction?: ChargeDirection
 }
 
 /** The checks that need no database, in the order the form is read. */
 export function batchChargeInputRefusal(
   input: Pick<
     BatchChargeInput,
-    'settlementIds' | 'type' | 'description' | 'amountCents'
+    'settlementIds' | 'type' | 'description' | 'amountCents' | 'direction'
   >,
 ): BatchChargeFailure | null {
   if (input.settlementIds.length === 0) return 'no_statements'
-  if (!(BATCH_CHARGE_TYPES as readonly string[]).includes(input.type)) {
+  if (!typesFor(input.direction ?? 'deduction').includes(input.type)) {
     return 'bad_type'
   }
   if (input.description.trim() === '') return 'no_description'
@@ -151,8 +174,12 @@ export async function addBatchCharge(
         driverId,
         type: input.type,
         description: input.description.trim(),
-        // SIGNED: negative is money off the driver (schema).
-        amountCents: -input.amountCents,
+        // SIGNED: negative is money off the driver, positive is money to
+        // them (schema) — an addition (§6.2.10 part 10).
+        amountCents:
+          input.direction === 'addition'
+            ? input.amountCents
+            : -input.amountCents,
         // INSIDE THE PERIOD, so the engine takes it on this batch.
         appliesOn: batch.periodEnd,
         // THIS BATCH'S AUTHORITY AND THE BATCH ITSELF (MONEY-DESIGN §4,
@@ -210,6 +237,7 @@ export async function addStatementCharge(
     type: input.type,
     description: input.description,
     amountCents: input.amountCents,
+    ...(input.direction ? { direction: input.direction } : {}),
   })
   if (!outcome.ok) return outcome
   if (outcome.added === 0) return { ok: false, reason: 'not_unposted' }
@@ -232,4 +260,135 @@ function nameOf(row: {
   return isPlaceholderNumber(row.settlementNumber)
     ? `${row.driver.firstName} ${row.driver.lastName}`
     : row.settlementNumber
+}
+
+// ── ADD ADJUSTMENT TO NEXT STATEMENT (§6.2.10 part 10, v11.78) ─────────────
+//
+// A Paid statement is money that left, so it is never unposted and its
+// figures never change. A correction to it is a one-time charge — an
+// addition or a deduction — on the SAME driver's NEXT Unposted statement,
+// with "Adjustment to ST-…" at the front of its description so the line
+// refers back. If no Unposted statement exists yet, the charge is dated the
+// day after the Paid statement's period, carrying its authority, and the next
+// batch that covers that day takes it, as it takes any charge.
+
+export type AdjustmentFailure =
+  | BatchChargeFailure
+  /** Only a Paid statement is adjusted this way; a Posted one is unposted. */
+  | 'not_paid'
+
+const DAY = 86_400_000
+
+/** The description the next statement prints, pointing back. */
+export const adjustmentDescription = (number: string, description: string) =>
+  `Adjustment to ${number} — ${description.trim()}`
+
+export async function addAdjustmentToNext(
+  tx: TxClient,
+  input: {
+    settlementId: string
+    direction: ChargeDirection
+    type: string
+    description: string
+    amountCents: number
+  },
+): Promise<
+  | {
+      ok: true
+      /** The draft it landed on, or null when it waits for the next batch. */
+      landedOn: string | null
+      appliesOn: Date
+    }
+  | { ok: false; reason: AdjustmentFailure }
+> {
+  const refusal = batchChargeInputRefusal({ ...input, settlementIds: ['-'] })
+  if (refusal) return { ok: false, reason: refusal }
+
+  const paid = await tx.settlement.findFirst({
+    where: { id: input.settlementId, deletedAt: null },
+    select: {
+      organizationId: true,
+      driverId: true,
+      status: true,
+      settlementNumber: true,
+      periodEnd: true,
+      batch: { select: { companyId: true } },
+    },
+  })
+  if (!paid) return { ok: false, reason: 'not_found' }
+  if (paid.status !== 'PAID') return { ok: false, reason: 'not_paid' }
+
+  const signed =
+    input.direction === 'addition' ? input.amountCents : -input.amountCents
+  const description = adjustmentDescription(
+    paid.settlementNumber,
+    input.description,
+  )
+
+  // THE NEXT UNPOSTED STATEMENT: this driver's earliest draft on a live batch
+  // whose period ends after the Paid one's. Never an imported batch — history
+  // is read-only (§6.2.10 part 9).
+  const next = await tx.settlement.findFirst({
+    where: {
+      driverId: paid.driverId,
+      status: 'DRAFT',
+      deletedAt: null,
+      importedFrom: null,
+      batch: {
+        deletedAt: null,
+        importedFrom: null,
+        status: { in: ['DRAFT', 'PARTIAL'] },
+        periodEnd: { gt: paid.periodEnd },
+      },
+    },
+    orderBy: { periodStart: 'asc' },
+    select: {
+      batch: { select: { id: true, companyId: true, periodEnd: true } },
+    },
+  })
+
+  if (next?.batch) {
+    await tx.settlementCharge.create({
+      data: {
+        organizationId: paid.organizationId,
+        driverId: paid.driverId,
+        type: input.type,
+        description,
+        amountCents: signed,
+        // Inside the draft's period, as Add deduction dates it.
+        appliesOn: next.batch.periodEnd,
+        companyId: next.batch.companyId,
+        batchId: next.batch.id,
+      },
+    })
+    await refreshDraft(tx, next.batch.id)
+    const rebuilt = await tx.settlement.findFirst({
+      where: {
+        batchId: next.batch.id,
+        driverId: paid.driverId,
+        status: 'DRAFT',
+        deletedAt: null,
+      },
+      select: { id: true },
+    })
+    return {
+      ok: true,
+      landedOn: rebuilt?.id ?? null,
+      appliesOn: next.batch.periodEnd,
+    }
+  }
+
+  const appliesOn = new Date(paid.periodEnd.getTime() + DAY)
+  await tx.settlementCharge.create({
+    data: {
+      organizationId: paid.organizationId,
+      driverId: paid.driverId,
+      type: input.type,
+      description,
+      amountCents: signed,
+      appliesOn,
+      companyId: paid.batch?.companyId ?? null,
+    },
+  })
+  return { ok: true, landedOn: null, appliesOn }
 }

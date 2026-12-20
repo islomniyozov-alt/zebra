@@ -13,6 +13,7 @@ import {
   addTripsAction,
   recalculateAction,
   sendToDriverAction,
+  unpostStatementAction,
 } from '../actions'
 import { SETTLEMENT_INITIAL, type SettlementState } from '../settlement-state'
 
@@ -422,6 +423,40 @@ export function SendToDriver({
         disabled={pending}
       >
         {labels.send}
+      </Button>
+      <Error state={state} translate={translate} />
+    </form>
+  )
+}
+
+/**
+ * UNPOST (TMS §6.2.10 part 10): on a Posted statement, for whoever may post.
+ * Secondary, beside Send and Download — it reverses a sign-off rather than
+ * making one, so it does not wear the accent.
+ */
+export function Unpost({
+  settlementId,
+  translate,
+  labels,
+}: {
+  settlementId: string
+  translate: Record<string, string>
+  labels: { unpost: string; hint: string }
+}) {
+  const [state, act, pending] = useActionState<SettlementState, FormData>(
+    unpostStatementAction.bind(null, settlementId),
+    SETTLEMENT_INITIAL,
+  )
+  return (
+    <form action={act} className="flex items-center gap-z2">
+      <Button
+        type="submit"
+        variant="secondary"
+        size="compact"
+        disabled={pending}
+        title={labels.hint}
+      >
+        {labels.unpost}
       </Button>
       <Error state={state} translate={translate} />
     </form>

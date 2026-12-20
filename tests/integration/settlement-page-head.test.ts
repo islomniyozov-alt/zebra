@@ -4,6 +4,7 @@ import { tenantReader, txReader, withOrg, type TxClient } from '@/lib/tenancy'
 import { createBroker } from '@/lib/brokers'
 import { LOAD_WRITE_TIMEOUT_MS, createLoad } from '@/lib/loads'
 import { openBatch } from '@/lib/settlement-batch'
+import { statementHistory } from '@/lib/statement-post'
 import { fuelAndTollsFor, statementNeighbours } from '@/lib/statement-workbench'
 import {
   readSettlementPageHead,
@@ -350,7 +351,7 @@ async function readByPrisma(
   id: string,
   user: string,
 ): Promise<SettlementPageHead | null> {
-  const settlement = await tx.settlement.findUnique({
+  const found = await tx.settlement.findUnique({
     where: { id },
     select: {
       id: true,
@@ -376,6 +377,7 @@ async function readByPrisma(
       payoutDate: true,
       batchId: true,
       notes: true,
+      importedFrom: true,
       company: { select: { name: true } },
       driver: {
         select: {
@@ -394,6 +396,7 @@ async function readByPrisma(
           status: true,
           statementDate: true,
           checkDate: true,
+          importedFrom: true,
         },
       },
       loadLines: {
@@ -427,7 +430,50 @@ async function readByPrisma(
       },
     },
   })
-  if (!settlement) return null
+  if (!found) return null
+  // IMPORTED AND HISTORY (§6.2.10 part 10), by Prisma's own reads: the
+  // column on the statement or its batch, and the audit rows' status diffs.
+  const audits = await tx.auditLog.findMany({
+    where: { entityType: 'Settlement', entityId: found.id },
+    select: {
+      createdAt: true,
+      changes: true,
+      user: { select: { name: true, email: true } },
+    },
+  })
+  const { importedFrom, batch: foundBatch, ...rest } = found
+  const settlement = {
+    ...rest,
+    batch: foundBatch && {
+      id: foundBatch.id,
+      batchNumber: foundBatch.batchNumber,
+      status: foundBatch.status,
+      statementDate: foundBatch.statementDate,
+      checkDate: foundBatch.checkDate,
+    },
+    imported:
+      importedFrom !== null || (foundBatch?.importedFrom ?? null) !== null,
+    history: statementHistory(
+      audits.flatMap((row) => {
+        const status = (
+          row.changes as Record<
+            string,
+            { from: string | null; to: string | null }
+          > | null
+        )?.status
+        return status
+          ? [
+              {
+                at: row.createdAt,
+                from: status.from,
+                to: status.to,
+                actor: row.user?.name?.trim() || row.user?.email || null,
+              },
+            ]
+          : []
+      }),
+    ),
+  }
   // THE TABS' ROWS (TMS §6.2.10 part 7 step 4): the batch's deduction lines,
   // and the fuel and toll rows `fuelAndTollsFor` sums, under its filters.
   const window = {
