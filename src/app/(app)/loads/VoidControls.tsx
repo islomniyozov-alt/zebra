@@ -1,6 +1,12 @@
 'use client'
 
-import { useActionState, useEffect, useRef, useState } from 'react'
+import {
+  startTransition,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
@@ -11,11 +17,18 @@ import { VOID_INITIAL } from './void-state'
 // VOID AND UNDO ON THE LOADS LIST (TMS §6.7 v11.80).
 //
 // RENDERED INSIDE A FORM WHOSE CHECKBOXES ARE NAMED `load` — the list's own,
-// or Needs crew's. Its buttons carry `formAction`, so the same form can also
-// hold Needs crew's Assign without a form inside a form. What it posts beside
-// the ticks: the mode, the step, and — for "Select all N in this view" — the
-// list's query string, which the server reads the view from. Never a list of
-// ids it assembled.
+// or Needs crew's. What it posts beside the ticks: the mode, the step, and —
+// for "Select all N in this view" — the list's query string, which the server
+// reads the view from. Never a list of ids it assembled.
+//
+// SENT FROM CODE, NOT AS A FORM ACTION (owner's bug report 2026-12-21, dev
+// 8896e6d). As `formAction` on a submit button, two things went wrong: the
+// button's `name=voidStep value=confirm` never reached the FormData, so every
+// Confirm was read as another preview and voided nothing; and React RESETS a
+// form after its action, unticking every box while the bar still counted
+// them, so the next click posted no ids ("Nothing is selected."). `send`
+// builds the FormData from the form, sets the step itself, and dispatches —
+// no form action, so no reset. `tests/void-browser.test.ts` clicks it through.
 // ---------------------------------------------------------------------------
 
 export interface VoidLabels {
@@ -71,6 +84,15 @@ export function VoidControls({
     onDone()
   }, [state.writes, state.step, onDone])
 
+  /** The form as it stands, with the step set here — never by a submitter. */
+  const send = (step: 'preview' | 'confirm') => {
+    const form = anchor.current?.form
+    if (!form) return
+    const data = new FormData(form)
+    data.set('voidStep', step)
+    startTransition(() => dispatch(data))
+  }
+
   const single = scope === 'single'
   const tooManyForScope = single && ticked > 1
   const dialogOpen = state.step === 'confirm' && closed !== state.nonce
@@ -110,10 +132,8 @@ export function VoidControls({
             )
           ) : null}
           <Button
-            type="submit"
-            formAction={dispatch}
-            name="voidStep"
-            value="preview"
+            type="button"
+            onClick={() => send('preview')}
             variant={mode === 'void' ? 'danger' : 'secondary'}
             size="compact"
             disabled={pending || tooManyForScope}
@@ -158,10 +178,8 @@ export function VoidControls({
             </Button>
             {state.count > 0 ? (
               <Button
-                type="submit"
-                formAction={dispatch}
-                name="voidStep"
-                value="confirm"
+                type="button"
+                onClick={() => send('confirm')}
                 variant={mode === 'void' ? 'danger' : 'primary'}
                 disabled={pending}
                 data-void-confirm

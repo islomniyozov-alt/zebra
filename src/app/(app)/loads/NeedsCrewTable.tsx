@@ -227,6 +227,10 @@ export function NeedsCrewTable({
     <form
       action={submit}
       data-needs-crew
+      // ANY RESET CLEARS THE COUNT. React resets this form after Assign, which
+      // unticks every box without a change event; the bar must not keep
+      // saying "100 selected" over a page with nothing ticked.
+      onReset={() => setTicked(0)}
       onChange={(event) => {
         const form = event.currentTarget
         setTicked(

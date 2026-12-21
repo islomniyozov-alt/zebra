@@ -34,6 +34,8 @@ export function LoadSelection({
   return (
     <form
       data-load-selection
+      // ANY RESET CLEARS THE COUNT: a reset unticks without a change event.
+      onReset={() => setTicked(0)}
       onChange={(event) =>
         setTicked(
           event.currentTarget.querySelectorAll<HTMLInputElement>(
