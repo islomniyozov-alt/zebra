@@ -721,3 +721,80 @@ _TMS-DESIGN-SYSTEM.md v11.79 carries the screen (§6.12)._
 - **An added category's name is one name in both locales.** A built-in
   nobody renamed reads in the viewer's language; once renamed, or added,
   it reads as typed, in EN and RU alike.
+
+## 10. The Expenses tab (owner's brief, 2026-12-21, after `32a61a5`)
+
+_TMS-DESIGN-SYSTEM.md v11.81 carries the screen (§6.12)._
+
+### 10.1 Scope (the owner's words, numbered as given)
+
+1. A third tab, **"Expenses"**: Cash book · Employees · Expenses.
+2. The expense categories as a list down the left, each with its total for
+   the chosen range (Utilities, Office supplies, Rent, …, All). Clicking one
+   shows that category's expenses on the right: date, description, paid to,
+   amount, running total; with search, the Date filter and Export CSV.
+3. Category management (rename, add, hide, reorder) lives on this tab for
+   Owner / Admin, moved here from Settings → Dushanbe office.
+4. Add record stays on the Cash book; **"Add expense"** on this tab opens
+   the same form with Type preset to Expense and the selected category.
+5. The Office role can use the tab, not manage categories.
+6. No data model change.
+
+### 10.2 The data
+
+None. The tab reads the expenses and categories migration 86 left.
+**Reorder is not built** (the owner's answer, 2026-12-21): an order needs a
+column `OfficeCategory` does not have, which point 6 rules out. The order
+stays §9 H5's — the built-ins but Other in their order, the added ones by
+name, Other last. Flagged in §10.5.
+
+### 10.3 Decisions taken to build it
+
+- **J1. The route.** `/office?tab=expenses`; the selected category is
+  `?category=<key>` (a built-in code or an added category's id); none
+  selected is **All**. The range is `?from&to`, the search `?q`, as on the
+  Cash book.
+- **J2. One predicate.** The tab's rows are `cashBookList` with the type
+  pinned to Expense (`expenseTabList`); its Export is `/office/export` with
+  `type=expense` and the same category, range and search, which runs the
+  same `cashBookList`. There is no second expense filter and no new route.
+- **J3. The left list** is `categoryEntries` (§9 H6) — every category in
+  THE order, hidden ones marked — with **All** first. Each line's total is
+  the category's expenses over the range only (TJS, USD under); search
+  narrows the table, not the totals, as on the Cash book (§8 G5). All is
+  the sum of the lines and equals the Cash book's Spent less advances and
+  salary payments over the same range. The selected line is lit.
+- **J4. The table**, newest first: Date, Description, Paid to, Amount (as
+  entered with its currency, the other currency's figure under it),
+  **Running total** (TJS, USD under). The running total adds the shown
+  rows oldest to newest, so the top row's figure is the total of what is
+  shown — the line's total when there is no search. Category is a column
+  only under All. Edit / Delete on the row, as on the Cash book (the same
+  form and action).
+- **J5. "Add expense"** (header, beside Export) opens the Cash book's
+  record form on this tab with Type set to Expense and Category set to the
+  selected one (the first shown category under All, or Other). Saving
+  returns to this tab and category. "Add record" stays on the Cash book.
+- **J6. Managing categories** moves from Settings → Dushanbe office to this
+  tab, under the table, for a session holding `organization:update` (OWNER,
+  ADMIN): every category with Rename and Hide / Show, then Add category
+  (§9 H5's rules unchanged). OFFICE sees the list and the expenses, never a
+  managing control — not rendered and not in the payload. Settings keeps
+  the rate and the teams.
+
+### 10.4 Acceptance
+
+- [ ] Three tabs; `/office?tab=expenses` renders the list, the table, the
+      search bar under the tabs, the Date filter and Export (render sweep).
+- [ ] Line totals over five ranges sum to All, and All equals the Cash
+      book's Spent less advances and salary payments (both > 0).
+- [ ] The top row's running total equals the shown rows' sum; the page
+      and the CSV list the same expenses (both > 0).
+- [ ] The managing controls render only behind `organization:update`;
+      Settings no longer renders them (source walk).
+- [ ] Guards watched failing; EN and RU for every new word.
+
+### 10.5 Flags
+
+- **Reorder is not built** (§10.2). It needs one additive column; say the
+  word and it is migration 87.
