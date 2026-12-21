@@ -627,3 +627,97 @@ removed.
   (§1.5, §6 R7). If it is still wanted, it is a third tab, not a page.
 - **R9 is reversed (G8)**: advances and payments are edited, not only
   deleted.
+
+## 9. A plain Cash book, and categories in Settings (owner's brief, 2026-12-21, after `2602428`)
+
+_TMS-DESIGN-SYSTEM.md v11.79 carries the screen (§6.12)._
+
+### 9.1 Scope (the owner's words, numbered as given)
+
+1. **Cash book — simplify the main screen.** Remove the Type / Employee /
+   Category chip rows from the page. Keep only: the two tabs, the search
+   bar, the three totals, Add record, and the ledger.
+2. Put Date, Type, Employee and Category filters behind one **"Filters"**
+   button (the same pattern as Batches → Filters), closed by default.
+3. **Employees are managed only on the Employees tab** (add, edit, make
+   inactive). No employee controls on the Cash book.
+4. **Expense categories are edited in Settings → Dushanbe office**
+   (rename, add, hide), not on the Cash book.
+
+### 9.2 The data (migration 86)
+
+- **`OfficeCategory`**, a tenant table (row-level security, a fixture
+  row): `builtIn` (the code of a built-in category this row renames or
+  hides, or null), `name` (the name shown; null on a built-in nobody
+  renamed, whose label then comes from the locale), `hidden`, who
+  created it, when, and when it last changed. One row per built-in per
+  organization at most (`@@unique([organizationId, builtIn])`); a CHECK
+  that a row names a built-in or carries a name.
+- **`OfficeExpense.category` becomes `categoryKey`**, text: a built-in
+  code (`RENT` … `OTHER`, as before) or the id of an added category —
+  the pattern migration 81 used for `OfficeStaff.teamKey` (§6 R10). Every
+  stored value is a built-in code, so the copy is the value as text, and
+  the enum `OfficeExpenseCategory` is dropped with its column. The
+  migration quotes the grep of the column's writers.
+
+### 9.3 Decisions taken to build it
+
+- **H1. The Cash book is five things.** The tabs, the search bar, the
+  totals, "Add record" (in the header, beside Export) and the ledger.
+  The Date range row and the chip rows are gone from the page.
+- **H2. Filters is one button**, closed by default, on its own row under
+  the totals — Batches' popover (`Popover`, §6.2.10 part 8). Inside:
+  Date From – To (typed or picked), Type (a select; OFFICE is not offered
+  Cash in), Employee (a select, every employee, inactive marked), Category
+  (a select, every category including hidden ones, so an old expense
+  stays findable). Each applied filter shows as a chip beside the button
+  with × to clear it; the button is lit while any is applied. The URL
+  parameters are unchanged (`from`, `to`, `type`, `staff`, `category`),
+  so `cashBookList` — the one filter the page and the CSV call — is
+  unchanged and Export still follows the filters.
+- **H3. Type is one at a time** (as G11 built it): a select, not chips.
+- **H4. No employee control on the Cash book.** The Employee filter and
+  the employee select in a record's form remain — choosing who an
+  advance is for is entering the record, not managing the employee — and
+  the name in the ledger stays a link to the employee. Add, edit and
+  Active on/off live on the Employees tab alone; nothing on the Cash book
+  creates or changes an employee.
+- **H5. Categories in Settings → Dushanbe office**, set by OWNER or ADMIN
+  (`organization:update`, as the rate and the teams), shown to whoever
+  reads the office. A list of every category in order — the built-ins
+  but Other in their order, the added ones by name, Other last — each
+  with its name, Rename and Hide / Show; then "Add category". A hidden
+  category is not offered when an expense is added, nor when one is
+  edited unless it is that expense's own; its expenses keep it, show it
+  and are filtered by it. The last shown category cannot be hidden. A
+  name already used — another category's name or a built-in's code, case
+  aside — is refused by name. Nothing is deleted: a category with
+  expenses would leave them nameless.
+- **H6. One predicate per behaviour.** A category key is checked by
+  `officeCategoryKey` (a built-in code, or an added category of THIS
+  organization); a key is named by `categoryName`; the form's choices
+  are `categoryChoices`, which every form reads; "may this expense carry
+  this category" is `categoryAllowed`, which every expense write asks.
+- **H7. The CSV's category column** writes a built-in's CODE, as every
+  CSV writes codes (§7.1.5), and an added category's NAME: an added
+  category's id never leaves the server.
+
+### 9.4 Acceptance
+
+- [ ] The Cash book renders no chip row and no date-range row; one
+      Filters button, closed; the five things of H1 (source and render).
+- [ ] Filters applied through the popover narrow the ledger and the CSV
+      alike (`cashBookList`, agreement test both sides > 0).
+- [ ] No employee add / edit / active control is reachable from the Cash
+      book (source walk).
+- [ ] Settings: add, rename, hide and show a category; a hidden one is
+      refused on a new expense and kept on its own; the last shown cannot
+      be hidden; a duplicate name is refused (integration).
+- [ ] `OfficeCategory` in the isolation fixture; RLS proved.
+- [ ] Guards watched failing; EN and RU for every new word.
+
+### 9.5 Flags
+
+- **An added category's name is one name in both locales.** A built-in
+  nobody renamed reads in the viewer's language; once renamed, or added,
+  it reads as typed, in EN and RU alike.
