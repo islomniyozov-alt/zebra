@@ -39,7 +39,15 @@ import { gridView } from '../_grid/grid-page'
 import { CashBookFilters } from './CashBookFilters'
 import { DeleteRow, RecordForm, type RecordValues } from './OfficeForms'
 import { OfficeTabs } from './OfficeTabs'
-import { formErrors, formWords, hrefWith, param, searchOf } from './office-page'
+import {
+  formErrors,
+  formWords,
+  hrefWith,
+  kindLabelsOf,
+  param,
+  recordLabelsOf,
+  searchOf,
+} from './office-page'
 
 // ---------------------------------------------------------------------------
 // DUSHANBE OFFICE → THE CASH BOOK (TMS §6.12 v11.77; DUSHANBE-OFFICE-BRIEF.md
@@ -61,13 +69,6 @@ import { formErrors, formWords, hrefWith, param, searchOf } from './office-page'
 // ---------------------------------------------------------------------------
 
 const PATH = '/office'
-
-const KIND_LABEL: Record<CashKind, MessageKey> = {
-  in: 'office.kind.in',
-  expense: 'office.kind.expense',
-  advance: 'office.kind.advance',
-  salary: 'office.kind.payment',
-}
 
 /** `edit=kind:id` from the URL. */
 function editOf(value: string | null): { kind: CashKind; id: string } | null {
@@ -132,9 +133,7 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
     t(`office.category.${code}` as MessageKey)
   const categoryLabel = (key: string) =>
     categoryName(key, data.categories, builtInLabel)
-  const kindLabels = Object.fromEntries(
-    CASH_KINDS.map((kind) => [kind, t(KIND_LABEL[kind])]),
-  ) as Record<CashKind, string>
+  const kindLabels = kindLabelsOf(t)
   const visibleKinds = CASH_KINDS.filter((kind) => kind !== 'in' || seesCash)
   const tjsUsd = (value: CashTotals) => (
     <span className="flex flex-col items-end font-mono tabular-nums">
@@ -286,19 +285,8 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
     staffId: row.staffId ?? '',
     payMonth: row.payMonth ?? monthKey(today),
   })
-  const recordLabels = {
-    type: t('office.cashBook.type'),
-    kinds: kindLabels,
-    category: t('office.field.category'),
-    description: t('office.field.description'),
-    paidTo: t('office.field.paidTo'),
-    broughtBy: t('office.field.broughtBy'),
-    note: t('office.field.note'),
-    person: t('office.field.person'),
-    month: t('office.field.forMonth'),
-    monthHint: t('office.field.monthHint'),
-  }
-  const exportHref = hrefWith(`${PATH}/export`, search, {
+  const recordLabels = recordLabelsOf(t)
+  const exportHref = hrefWith('/office/export', search, {
     add: null,
     edit: null,
     page: null,

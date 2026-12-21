@@ -57,6 +57,7 @@ export const LIST_SEARCH_ROUTES = [
   '/safety',
   '/office',
   '/office?tab=employees',
+  '/office?tab=expenses',
 ]
 
 /** One problem line per page that breaks the rule; none when it holds. */

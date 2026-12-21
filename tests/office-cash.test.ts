@@ -4,6 +4,9 @@ import {
   cashBookList,
   cashBookRows,
   cashBookTotals,
+  categoryTotals,
+  expenseTabList,
+  withRunning,
   type CashBookRow,
   type CashBookSource,
 } from '@/lib/office-cash'
@@ -352,5 +355,97 @@ describe('one predicate: the page and the CSV list the same rows (§8.4)', () =>
     ).toBe(true)
     expect(cashBookList(rows, { staff: 's9' })).toEqual([])
     expect(cashBookList(rows, { q: 'Landlordz' })).toEqual([])
+  })
+})
+
+// ── THE EXPENSES TAB (TMS §6.12 v11.81; brief §10.4) ────────────────────────
+
+describe('the Expenses tab', () => {
+  const KEYS = ['RENT', 'UTILITIES', 'OTHER', 'c-ink'] as const
+  const spread = (): CashBookRow[] => {
+    const data = source()
+    return cashBookRows({
+      ...data,
+      expenses: data.expenses.map((row, index) => ({
+        ...row,
+        category: KEYS[index % KEYS.length]!,
+      })),
+    })
+  }
+
+  it('the lines sum to All, and All is Spent less advances and payments, over every range', () => {
+    const rows = spread()
+    for (const range of RANGES) {
+      const totals = categoryTotals(rows, range)
+      const lines = Object.values(totals.byKey)
+      expect(sum(lines.map((line) => line.tjs))).toBe(totals.all.tjs)
+      expect(sum(lines.map((line) => line.usd))).toBe(totals.all.usd)
+      // Against a second instrument: the Cash book's Spent, less what the
+      // Cash book counts that is not an expense, over the same range.
+      const spent = cashBookTotals(rows, range, true).spent
+      const notExpense = cashBookList(rows, range).filter(
+        (row) => row.kind === 'advance' || row.kind === 'salary',
+      )
+      expect(totals.all.tjs).toBe(
+        spent.tjs - sum(notExpense.map((row) => row.amountTjsDirams)),
+      )
+      expect(totals.all.usd).toBe(
+        spent.usd - sum(notExpense.map((row) => row.amountUsdCents)),
+      )
+    }
+    expect(categoryTotals(rows, {}).all.tjs).toBeGreaterThan(0)
+  })
+
+  it('the totals follow the range only, not the category or the search', () => {
+    const rows = spread()
+    const range = { from: '2026-03-01', to: '2026-09-30' }
+    const plain = categoryTotals(rows, range)
+    expect(
+      categoryTotals(rows, { ...range, category: 'RENT', q: 'x' }),
+    ).toEqual(plain)
+    expect(plain).not.toEqual(categoryTotals(rows, {}))
+  })
+
+  it('lists expenses only, of the selected category, and agrees with its line', () => {
+    const rows = spread()
+    const range = { from: '2026-02-01', to: '2026-11-30' }
+    const listed = expenseTabList(rows, { ...range, category: 'UTILITIES' })
+    expect(listed.length).toBeGreaterThan(0)
+    expect(listed.every((row) => row.kind === 'expense')).toBe(true)
+    expect(listed.every((row) => row.category === 'UTILITIES')).toBe(true)
+    expect(sum(listed.map((row) => row.amountTjsDirams))).toBe(
+      categoryTotals(rows, range).byKey.UTILITIES!.tjs,
+    )
+    // The type is pinned: asking for advances on this tab still lists expenses.
+    expect(
+      expenseTabList(rows, { type: 'advance' }).every(
+        (row) => row.kind === 'expense',
+      ),
+    ).toBe(true)
+  })
+
+  it('the page and the CSV list the same expenses (one predicate, both > 0)', () => {
+    const rows = spread()
+    const raw = { from: '2026-01-15', to: '2026-10-15', category: 'RENT' }
+    const page = expenseTabList(rows, raw)
+    // The Export link is /office/export?type=expense&…, which runs this.
+    const csv = cashBookList(rows, { ...raw, type: 'expense' })
+    expect(page.length).toBeGreaterThan(0)
+    expect(csv.map((row) => row.key)).toEqual(page.map((row) => row.key))
+  })
+
+  it('the running total adds oldest to newest; the top row is the sum shown', () => {
+    const rows = spread()
+    const listed = expenseTabList(rows, { category: 'OTHER' })
+    const shown = withRunning(listed)
+    expect(shown.length).toBeGreaterThan(1)
+    expect(shown[0]!.running.tjs).toBe(
+      sum(listed.map((row) => row.amountTjsDirams)),
+    )
+    expect(shown[0]!.running.usd).toBe(
+      sum(listed.map((row) => row.amountUsdCents)),
+    )
+    const oldest = shown.at(-1)!
+    expect(oldest.running.tjs).toBe(oldest.amountTjsDirams)
   })
 })

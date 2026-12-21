@@ -1,27 +1,17 @@
+import Link from 'next/link'
 import { currentUserCan, withCurrentOrg } from '@/lib/auth-context'
 import type { MessageKey } from '@/lib/i18n'
-import {
-  categoryEntries,
-  officeToday,
-  readOfficeCategories,
-  readOfficeRates,
-  readOfficeTeams,
-  type OfficeBuiltInCategory,
-} from '@/lib/office'
+import { officeToday, readOfficeRates, readOfficeTeams } from '@/lib/office'
 import { formatRate } from '@/lib/office-money'
-import {
-  CategoryAddForm,
-  CategoryRow,
-  RateForm,
-  TeamForm,
-} from '../office/OfficeForms'
+import { RateForm, TeamForm } from '../office/OfficeForms'
 import { formErrors, formWords } from '../office/office-page'
 
 // ---------------------------------------------------------------------------
 // SETTINGS → DUSHANBE OFFICE (TMS §6.12; DUSHANBE-OFFICE-BRIEF.md §6 R1,
 // R10). The organization's ONE TJS-per-USD rate, with its history newest
-// first, the teams added beside the seven built in, and the expense
-// categories — renamed, added, hidden (v11.79, brief §9 H5). Shown to a role that
+// first, and the teams added beside the seven built in. The expense
+// categories moved to Dushanbe office → Expenses (v11.81, brief §10 J6); a
+// line here points there. Shown to a role that
 // reads the office; set only by one holding `organization:update` (OWNER,
 // ADMIN) — the actions ask for it again.
 // ---------------------------------------------------------------------------
@@ -36,21 +26,17 @@ export async function OfficeSettings({
   mayEdit: boolean
 }) {
   if (!(await currentUserCan('read', 'office'))) return null
-  const { rates, teams, categories } = await withCurrentOrg(
+  const { rates, teams } = await withCurrentOrg(
     'read',
     'office',
     async (tx) => ({
       rates: await readOfficeRates(tx),
       teams: await readOfficeTeams(tx),
-      categories: await readOfficeCategories(tx),
     }),
   )
   const today = officeToday(new Date())
   const words = formWords(t)
   const errors = formErrors(t)
-  const entries = categoryEntries(categories, (code: OfficeBuiltInCategory) =>
-    t(`office.category.${code}` as MessageKey),
-  )
 
   return (
     <section
@@ -132,51 +118,14 @@ export async function OfficeSettings({
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-z2" data-office-categories>
-        <h3 className="text-base font-medium text-ink">
-          {t('office.settings.categories')}
-        </h3>
-        <p className="text-sm text-ink-3">
-          {t('office.settings.categoriesBody')}
-        </p>
-        {mayEdit ? (
-          <>
-            <ul className="flex max-w-[720px] flex-col">
-              {entries.map((entry) => (
-                <CategoryRow
-                  key={entry.key}
-                  entry={entry}
-                  labels={{
-                    name: t('office.settings.categoryName'),
-                    rename: t('office.settings.rename'),
-                    hide: t('office.settings.hide'),
-                    show: t('office.settings.show'),
-                    hidden: t('office.settings.hiddenNote'),
-                  }}
-                  errors={errors}
-                />
-              ))}
-            </ul>
-            <CategoryAddForm
-              labels={{
-                name: t('office.settings.categoryName'),
-                add: t('office.settings.addCategory'),
-              }}
-              errors={errors}
-            />
-          </>
-        ) : (
-          <p className="text-sm text-ink-2">
-            {entries
-              .map((entry) =>
-                entry.hidden
-                  ? `${entry.name} ${t('office.category.hiddenSuffix')}`
-                  : entry.name,
-              )
-              .join(', ')}
-          </p>
-        )}
-      </div>
+      <p className="text-sm text-ink-3" data-office-categories-moved>
+        <Link
+          href="/office?tab=expenses"
+          className="text-accent hover:underline"
+        >
+          {t('office.settings.categoriesMoved')}
+        </Link>
+      </p>
     </section>
   )
 }

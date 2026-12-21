@@ -34,11 +34,18 @@ describe('export links', () => {
   const routes = new Set(routesUnder('src/app'))
   const paths = exportPathsIn('src/app')
 
-  it('finds the three the grids write — the toolbar, /loads and /trucks', () => {
+  it('finds the four the grids write — the toolbar, /loads, /trucks and the office', () => {
     // Read from the source, not supplied: an extraction that found nothing
-    // would pass the check below vacuously.
+    // would pass the check below vacuously. The office's Cash book and
+    // Expenses tab both write '/office/export' as a literal (v11.81), so
+    // this reads their links and not a comment.
     expect(new Set(paths.map((p) => p.path))).toEqual(
-      new Set(['/exports', '/loads/export', '/trucks/export']),
+      new Set([
+        '/exports',
+        '/loads/export',
+        '/trucks/export',
+        '/office/export',
+      ]),
     )
   })
 

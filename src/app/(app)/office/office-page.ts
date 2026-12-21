@@ -1,7 +1,7 @@
 import type { MessageKey } from '@/lib/i18n'
 import type { RawParams } from '@/lib/list-view'
-import type { OfficeFormError } from '@/lib/office'
-import type { FormWords } from './OfficeForms'
+import { CASH_KINDS, type CashKind, type OfficeFormError } from '@/lib/office'
+import type { FormWords, RecordLabels } from './OfficeForms'
 
 // The Dushanbe office pages' shared words and URL helpers (TMS §6.12).
 
@@ -89,3 +89,33 @@ const one = (value: RawParams[string]): string | null =>
   typeof value === 'string' && value !== '' ? value : null
 
 export const param = one
+
+const KIND_LABEL: Record<CashKind, MessageKey> = {
+  in: 'office.kind.in',
+  expense: 'office.kind.expense',
+  advance: 'office.kind.advance',
+  salary: 'office.kind.payment',
+}
+
+/** Each record type in words: the Cash book's and the Expenses tab's. */
+export function kindLabelsOf(t: T): Record<CashKind, string> {
+  return Object.fromEntries(
+    CASH_KINDS.map((kind) => [kind, t(KIND_LABEL[kind])]),
+  ) as Record<CashKind, string>
+}
+
+/** The record form's labels — one form on both tabs (§10 J5). */
+export function recordLabelsOf(t: T): RecordLabels {
+  return {
+    type: t('office.cashBook.type'),
+    kinds: kindLabelsOf(t),
+    category: t('office.field.category'),
+    description: t('office.field.description'),
+    paidTo: t('office.field.paidTo'),
+    broughtBy: t('office.field.broughtBy'),
+    note: t('office.field.note'),
+    person: t('office.field.person'),
+    month: t('office.field.forMonth'),
+    monthHint: t('office.field.monthHint'),
+  }
+}

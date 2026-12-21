@@ -263,6 +263,20 @@ export interface CashBookTotals {
 }
 
 /**
+ * THE range test the totals share (G5, J3): the Date filter's From – To, as
+ * `officeRangeParams` reads it; every row when none.
+ */
+function rangeOf(raw: RawParams): (row: CashBookRow) => boolean {
+  const params = officeRangeParams(raw)
+  const from = one(params.from)
+  const to = one(params.to)
+  return (row) => {
+    const day = row.date.toISOString().slice(0, 10)
+    return (from === null || day >= from) && (to === null || day <= to)
+  }
+}
+
+/**
  * THE three totals over the range only (G5) — the type, employee, category
  * and search filters narrow the table, not these. All time when no range.
  */
@@ -271,14 +285,11 @@ export function cashBookTotals(
   raw: RawParams,
   fundingRead: boolean,
 ): CashBookTotals {
-  const params = officeRangeParams(raw)
-  const from = one(params.from)
-  const to = one(params.to)
+  const inRange = rangeOf(raw)
   const cashIn = { tjs: 0, usd: 0 }
   const spent = { tjs: 0, usd: 0 }
   for (const row of rows) {
-    const day = row.date.toISOString().slice(0, 10)
-    if ((from !== null && day < from) || (to !== null && day > to)) continue
+    if (!inRange(row)) continue
     const into = flowOf(row.kind) === 'in' ? cashIn : spent
     into.tjs += row.amountTjsDirams
     into.usd += row.amountUsdCents
@@ -345,4 +356,74 @@ export function cashBookCsv(
       row.enteredByName,
     ]),
   )
+}
+
+// ── THE EXPENSES TAB (TMS §6.12 v11.81; brief §10) ──────────────────────────
+
+/**
+ * THE Expenses tab's list (J2): `cashBookList` with the type pinned to
+ * Expense. The page calls this; its Export is `/office/export` with
+ * `type=expense`, which runs the same `cashBookList`.
+ */
+export function expenseTabList(
+  rows: readonly CashBookRow[],
+  raw: RawParams,
+): CashBookRow[] {
+  return cashBookList(rows, { ...raw, type: 'expense' })
+}
+
+export interface CategoryTotals {
+  /** Every expense in the range. */
+  all: CashTotals
+  /** By category key; a key with no expense in the range is absent. */
+  byKey: Record<string, CashTotals>
+}
+
+/**
+ * The left list's figures (J3): each category's expenses over the RANGE only
+ * — the category and the search narrow the table, not these — and All, the
+ * sum of the lines.
+ */
+export function categoryTotals(
+  rows: readonly CashBookRow[],
+  raw: RawParams,
+): CategoryTotals {
+  const inRange = rangeOf(raw)
+  const all = { tjs: 0, usd: 0 }
+  const byKey: Record<string, CashTotals> = {}
+  for (const row of rows) {
+    if (row.kind !== 'expense' || row.category === null || !inRange(row))
+      continue
+    const line = (byKey[row.category] ??= { tjs: 0, usd: 0 })
+    line.tjs += row.amountTjsDirams
+    line.usd += row.amountUsdCents
+    all.tjs += row.amountTjsDirams
+    all.usd += row.amountUsdCents
+  }
+  return { all, byKey }
+}
+
+/**
+ * The running total (J4): the SHOWN rows added oldest to newest (date, then
+ * entry), handed back in the order given — so on the newest-first table the
+ * top row's figure is the total of what is shown.
+ */
+export function withRunning<R extends CashBookRow>(
+  rows: readonly R[],
+): (R & { running: CashTotals })[] {
+  const oldestFirst = [...rows].sort(
+    (a, b) =>
+      a.date.getTime() - b.date.getTime() ||
+      a.createdAt.getTime() - b.createdAt.getTime() ||
+      a.key.localeCompare(b.key),
+  )
+  const running = new Map<string, CashTotals>()
+  let tjs = 0
+  let usd = 0
+  for (const row of oldestFirst) {
+    tjs += row.amountTjsDirams
+    usd += row.amountUsdCents
+    running.set(row.key, { tjs, usd })
+  }
+  return rows.map((row) => ({ ...row, running: running.get(row.key)! }))
 }

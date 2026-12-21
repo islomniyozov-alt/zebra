@@ -65,3 +65,37 @@ describe('no employee or category control on the Cash book (§9 H4, H5)', () => 
       expect(filters).not.toContain(name)
     })
 })
+
+// ── THE EXPENSES TAB (v11.81, brief §10 J2, J6) ─────────────────────────────
+
+const expensesTab = readFileSync(join(OFFICE, 'ExpensesTab.tsx'), 'utf8')
+const settings = readFileSync(
+  join(process.cwd(), 'src', 'app', '(app)', 'settings', 'OfficeSettings.tsx'),
+  'utf8',
+)
+
+describe('the Expenses tab (§10)', () => {
+  it('lists through expenseTabList and exports with the type pinned', () => {
+    expect(expensesTab).toContain('expenseTabList(')
+    expect(expensesTab).not.toMatch(/\bcashBookList\(/)
+    expect(expensesTab).toMatch(/type: 'expense'/)
+  })
+
+  it('renders the managing controls only behind organization:update', () => {
+    const gate = expensesTab.indexOf("currentUserCan('update', 'organization')")
+    expect(gate).toBeGreaterThan(-1)
+    const section = expensesTab.indexOf('{manages ? (')
+    expect(section).toBeGreaterThan(-1)
+    for (const control of ['<CategoryRow', '<CategoryAddForm']) {
+      const at = expensesTab.indexOf(control)
+      expect(at).toBeGreaterThan(section)
+      expect(expensesTab.match(new RegExp(control, 'g'))).toHaveLength(1)
+    }
+  })
+
+  it('Settings no longer manages categories, and points at the tab', () => {
+    for (const control of ['CategoryRow', 'CategoryAddForm', 'categoryEntries'])
+      expect(settings).not.toContain(control)
+    expect(settings).toContain('/office?tab=expenses')
+  })
+})

@@ -2334,6 +2334,13 @@ const en = {
   'office.category.hiddenSuffix': '(hidden)',
   'office.filter.any': 'Any',
   'office.filter.remove': 'Remove filter',
+  'office.expenses.tab': 'Expenses',
+  'office.expenses.all': 'All',
+  'office.expenses.running': 'Running total',
+  'office.expenses.searchHint': 'Description, paid to, amount…',
+  'office.add.expense': 'Add expense',
+  'office.settings.categoriesMoved':
+    'Expense categories are managed on Dushanbe office → Expenses.',
   'office.error.categoryHidden':
     'That category is hidden. Choose another, or show it in Settings → Dushanbe office.',
   'office.error.categoryExists': 'A category with that name already exists.',
@@ -6277,6 +6284,13 @@ const ru: Dictionary = {
   'office.category.hiddenSuffix': '(скрыта)',
   'office.filter.any': 'Любой',
   'office.filter.remove': 'Убрать фильтр',
+  'office.expenses.tab': 'Расходы',
+  'office.expenses.all': 'Все',
+  'office.expenses.running': 'Нарастающий итог',
+  'office.expenses.searchHint': 'Описание, кому, сумма…',
+  'office.add.expense': 'Добавить расход',
+  'office.settings.categoriesMoved':
+    'Категории расходов настраиваются в разделе Офис в Душанбе → Расходы.',
   'office.error.categoryHidden':
     'Эта категория скрыта. Выберите другую или покажите её в Настройки → Офис в Душанбе.',
   'office.error.categoryExists': 'Категория с таким названием уже есть.',
