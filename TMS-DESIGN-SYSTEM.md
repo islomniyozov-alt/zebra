@@ -3923,9 +3923,11 @@ refusals named and an Undo._
   (no driver and no truck), and may undo that same kind. Everyone else sees
   no checkbox and no bar.
 - **A "Voided" filter** (`?voided=1`, in Filter) lists voided loads in place
-  of live ones, under the same tabs, search and filters, with who voided
-  each and when (from the audit log; `deletedAt` is when). Its bar says
-  "N selected — **Undo void**".
+  of live ones — one list, no tabs and no named view (Needs crew and the
+  dated views carry their own `deletedAt: null`, so a tab there would always
+  be empty), with the same search, dates, authority, broker and driver —
+  and who voided each and when (from the audit log; `deletedAt` is when).
+  A link goes back to the loads. Its bar says "N selected — **Undo void**".
 - **Audit.** Void and Undo are load updates through the audit extension:
   who, when, and `deletedAt` from and to.
 - **A Relay trips file does not bring a voided load back.** A trip whose
