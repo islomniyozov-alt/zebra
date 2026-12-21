@@ -18,11 +18,14 @@ import {
 } from '@/lib/office-money'
 import type { CashKind } from '@/lib/office'
 import {
+  addCategoryAction,
   addTeamAction,
   deleteRecordAction,
   saveEmployeeAction,
+  renameCategoryAction,
   savePaymentAction,
   saveRecordAction,
+  setCategoryHiddenAction,
   setEmployeeActiveAction,
   setRateAction,
   type OfficeFormState,
@@ -669,5 +672,108 @@ export function TeamForm({
       </Button>
       <ErrorLine state={state} errors={errors} />
     </form>
+  )
+}
+
+/** Settings → Dushanbe office: "Add category" (§9 H5). */
+export function CategoryAddForm({
+  labels,
+  errors,
+}: {
+  labels: { name: string; add: string }
+  errors: Record<string, string>
+}) {
+  const [state, action, pending] = useActionState(addCategoryAction, INITIAL)
+  return (
+    <form action={action} className="flex flex-wrap items-end gap-z3">
+      <Input
+        id="office-category-name"
+        label={labels.name}
+        name="name"
+        maxLength={100}
+        required
+      />
+      <Button type="submit" variant="secondary" disabled={pending}>
+        {labels.add}
+      </Button>
+      <ErrorLine state={state} errors={errors} />
+    </form>
+  )
+}
+
+/**
+ * Settings → Dushanbe office: one category's row — its name as a field with
+ * Rename, and Hide / Show (§9 H5). A built-in's empty name puts the
+ * language's own label back.
+ */
+export function CategoryRow({
+  entry,
+  labels,
+  errors,
+}: {
+  entry: { key: string; name: string; builtIn: boolean; hidden: boolean }
+  labels: {
+    name: string
+    rename: string
+    hide: string
+    show: string
+    hidden: string
+  }
+  errors: Record<string, string>
+}) {
+  const [renamed, rename, renaming] = useActionState(
+    renameCategoryAction,
+    INITIAL,
+  )
+  const [toggled, toggle, toggling] = useActionState(
+    setCategoryHiddenAction,
+    INITIAL,
+  )
+  return (
+    <li
+      data-office-category={entry.key}
+      className="flex flex-wrap items-end gap-z3 border-t border-border py-z2"
+    >
+      <form action={rename} className="flex flex-wrap items-end gap-z2">
+        <input type="hidden" name="key" value={entry.key} />
+        <Input
+          id={`office-category-${entry.key}`}
+          label={labels.name}
+          name="name"
+          defaultValue={entry.name}
+          maxLength={100}
+          required={!entry.builtIn}
+        />
+        <Button
+          type="submit"
+          variant="secondary"
+          size="compact"
+          disabled={renaming}
+        >
+          {labels.rename}
+        </Button>
+      </form>
+      <form action={toggle}>
+        <input type="hidden" name="key" value={entry.key} />
+        <input
+          type="hidden"
+          name="hidden"
+          value={entry.hidden ? 'false' : 'true'}
+        />
+        <Button
+          type="submit"
+          variant="secondary"
+          size="compact"
+          disabled={toggling}
+        >
+          {entry.hidden ? labels.show : labels.hide}
+        </Button>
+      </form>
+      {entry.hidden ? (
+        <span className="text-xs text-ink-3">{labels.hidden}</span>
+      ) : null}
+      <ErrorLine state={renamed} errors={errors} />
+      <ErrorLine state={toggled} errors={errors} />
+    </li>
   )
 }

@@ -1,7 +1,4 @@
-import type {
-  OfficeCurrency,
-  OfficeExpenseCategory,
-} from '@/generated/prisma/client'
+import type { OfficeCurrency } from '@/generated/prisma/client'
 import {
   applyList,
   csvDay,
@@ -13,12 +10,13 @@ import {
 import { csvMinor } from './office-money'
 import { monthKey } from './office-pay'
 import {
+  categoryCsvCell,
   isCashKind,
-  isOfficeCategory,
   officeRangeParams,
   type CashKind,
   rateCell,
   type OfficeEmployee,
+  type OfficeCategoryRow,
   type OfficeExpenseRow,
   type OfficeFundingRow,
 } from './office'
@@ -66,7 +64,8 @@ export interface CashBookRow {
   createdAt: Date
   staffId: string | null
   staffName: string | null
-  category: OfficeExpenseCategory | null
+  /** The expense's category key (§9); null on every other type. */
+  category: string | null
   description: string | null
   paidTo: string | null
   broughtBy: string | null
@@ -250,7 +249,7 @@ export function cashBookList(
     (row) =>
       (!isCashKind(kind) || row.kind === kind) &&
       (staff === null || row.staffId === staff) &&
-      (!isOfficeCategory(category) || row.category === category),
+      (category === null || row.category === category),
   )
   return applyList(kept, readListParams(params), cashBookShape, params)
 }
@@ -300,6 +299,7 @@ export function cashBookTotals(
 export function cashBookCsv(
   rows: readonly CashBookRow[],
   fundingRead: boolean,
+  categories: readonly OfficeCategoryRow[],
 ): string {
   const header = [
     'date',
@@ -325,7 +325,7 @@ export function cashBookCsv(
       csvDay(row.date),
       row.kind,
       row.staffName,
-      row.category,
+      row.category === null ? null : categoryCsvCell(row.category, categories),
       row.description,
       row.paidTo,
       row.broughtBy,

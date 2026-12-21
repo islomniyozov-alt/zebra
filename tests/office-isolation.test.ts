@@ -379,7 +379,7 @@ describe('the two books do not meet', () => {
     const readers = FILES.filter(
       ({ file, source }) =>
         !isOfficeFile(file) &&
-        /\.(officeExpense|officeStaff|officeStaffPayment|officeAdvance|officeSalary|officeRate|officeCustomTeam|officeFunding)\./.test(
+        /\.(officeExpense|officeStaff|officeStaffPayment|officeAdvance|officeSalary|officeRate|officeCustomTeam|officeCategory|officeFunding)\./.test(
           source,
         ),
     )

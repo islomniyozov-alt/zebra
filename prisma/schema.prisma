@@ -216,6 +216,7 @@ model Organization {
   officeAdvances            OfficeAdvance[]
   officeFunding             OfficeFunding[]
   officeCustomTeams         OfficeCustomTeam[]
+  officeCategories          OfficeCategory[]
 }
 
 enum PlanTier {
@@ -443,6 +444,7 @@ model User {
   officeFundingEntered      OfficeFunding[]            @relation("OfficeFundingEnteredBy")
   officeFundingDeleted      OfficeFunding[]            @relation("OfficeFundingDeletedBy")
   officeTeamsCreated        OfficeCustomTeam[]         @relation("OfficeCustomTeamCreatedBy")
+  officeCategoriesCreated   OfficeCategory[]           @relation("OfficeCategoryCreatedBy")
 
   @@index([isActive])
 }
@@ -4787,17 +4789,6 @@ model RandomSelection {
 // dollar (10.94 -> 109400). The USD figure is computed ONCE at saving by
 // `officeUsdCents` and stored; no reader re-derives it from the rate (brief D2).
 
-enum OfficeExpenseCategory {
-  RENT
-  UTILITIES
-  INTERNET_PHONE
-  OFFICE_SUPPLIES
-  COFFEE_KITCHEN
-  EQUIPMENT
-  TRANSPORT
-  OTHER
-}
-
 /// The currency a money entry was made in (migration 81, brief §6 R2).
 enum OfficeCurrency {
   TJS
@@ -4809,13 +4800,15 @@ model OfficeExpense {
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  date            DateTime              @db.Date
-  category        OfficeExpenseCategory
+  date            DateTime       @db.Date
+  /// A built-in code (`OFFICE_CATEGORIES`) or an `OfficeCategory` id
+  /// (migration 86, brief §9). Checked by `officeCategoryKey` on every write.
+  categoryKey     String
   description     String
   /// Free text, optional: a landlord, a shop, a person.
   paidTo          String?
   /// The amount as entered, in `currency`'s minor unit (brief §6 R2).
-  currency        OfficeCurrency        @default(TJS)
+  currency        OfficeCurrency @default(TJS)
   amountMinor     Int
   amountTjsDirams Int
   /// Somoni per dollar, in ten-thousandths. Above zero (a CHECK in migration 79).
@@ -5015,4 +5008,26 @@ model OfficeCustomTeam {
   createdAt DateTime @default(now())
 
   @@unique([organizationId, name])
+}
+
+/// An expense category as Settings → Dushanbe office left it (migration 86,
+/// brief §9 H5). `builtIn` set: a rename or a hide of that built-in code.
+/// `builtIn` null: a category added in Settings, `name` required (a CHECK).
+/// A built-in nobody touched has no row; its label comes from the locale.
+model OfficeCategory {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  builtIn String?
+  name    String?
+  hidden  Boolean @default(false)
+
+  createdByUserId String?
+  createdBy       User?   @relation("OfficeCategoryCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([organizationId, builtIn])
 }

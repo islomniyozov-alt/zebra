@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   cashKindResource,
+  categoryAllowed,
+  categoryChoices,
+  categoryCsvCell,
+  categoryEntries,
+  categoryName,
+  officeCategoryKey,
+  parseCategoryAdd,
+  parseCategoryHide,
+  parseCategoryRename,
+  type OfficeCategoryRow,
   employeeMonth,
   OFFICE_TEAMS,
   officeTeamKey,
@@ -357,10 +367,12 @@ describe('the forms', () => {
       ok: false,
       error: 'dateInvalid',
     })
-    expect(refused({ category: 'FUEL' })).toEqual({
+    expect(refused({ category: '' })).toEqual({
       ok: false,
       error: 'categoryInvalid',
     })
+    // An unknown key passes the parse: whether a key is this organization's
+    // is `categoryAllowed`'s, asked by the write (§9 H6), tested below.
     expect(refused({ currency: 'EUR' })).toEqual({
       ok: false,
       error: 'currencyInvalid',
@@ -531,7 +543,11 @@ describe('the CSV', () => {
       expenses: EXPENSES,
       employees: [],
     })
-    const lines = cashBookCsv(cashBookList(rows, { category: 'RENT' }), false)
+    const lines = cashBookCsv(
+      cashBookList(rows, { category: 'RENT' }),
+      false,
+      [],
+    )
       .replace(/^\uFEFF/, '')
       .trim()
       .split('\r\n')
@@ -541,5 +557,97 @@ describe('the CSV', () => {
     expect(lines[1]).toBe(
       '2026-12-01,expense,,RENT,December rent,,,,,TJS,10940.00,10940.00,10.9400,1000.00,Office',
     )
+  })
+})
+
+// ── CATEGORIES (§9 H5, H6) ──────────────────────────────────────────────────
+
+describe('expense categories, as Settings leaves them', () => {
+  const label = (code: string) => `L:${code}`
+  const rows: OfficeCategoryRow[] = [
+    { id: 'c-ink', builtIn: null, name: 'Printer ink', hidden: false },
+    { id: 'c-old', builtIn: null, name: 'Bottled water', hidden: true },
+    { id: 'o-rent', builtIn: 'RENT', name: 'Office rent', hidden: false },
+    { id: 'o-tr', builtIn: 'TRANSPORT', name: null, hidden: true },
+  ]
+
+  it('lists every category in THE order: built-ins but Other, added by name, Other', () => {
+    expect(categoryEntries(rows, label).map((entry) => entry.key)).toEqual([
+      'RENT',
+      'UTILITIES',
+      'INTERNET_PHONE',
+      'OFFICE_SUPPLIES',
+      'COFFEE_KITCHEN',
+      'EQUIPMENT',
+      'TRANSPORT',
+      'c-old',
+      'c-ink',
+      'OTHER',
+    ])
+  })
+
+  it('names a key by its rename, the language, or the added name', () => {
+    expect(categoryName('RENT', rows, label)).toBe('Office rent')
+    expect(categoryName('UTILITIES', rows, label)).toBe('L:UTILITIES')
+    expect(categoryName('TRANSPORT', rows, label)).toBe('L:TRANSPORT')
+    expect(categoryName('c-ink', rows, label)).toBe('Printer ink')
+  })
+
+  it('offers only shown categories, plus the edited expense\u2019s own', () => {
+    const offered = categoryChoices(rows, label, null).map((c) => c.value)
+    expect(offered).not.toContain('TRANSPORT')
+    expect(offered).not.toContain('c-old')
+    expect(offered).toContain('c-ink')
+    expect(offered).toHaveLength(8)
+    const editing = categoryChoices(rows, label, 'c-old').map((c) => c.value)
+    expect(editing).toContain('c-old')
+    expect(editing).toHaveLength(9)
+  })
+
+  it('a key is a built-in code or an added category of THIS organization', () => {
+    expect(officeCategoryKey('RENT', rows)).toBe(true)
+    expect(officeCategoryKey('c-ink', rows)).toBe(true)
+    // A rename row's id is not a key: the built-in's code is.
+    expect(officeCategoryKey('o-rent', rows)).toBe(false)
+    expect(officeCategoryKey('FUEL', rows)).toBe(false)
+    expect(officeCategoryKey('c-elsewhere', rows)).toBe(false)
+  })
+
+  it('refuses an unknown key and a hidden one, but keeps an expense\u2019s own', () => {
+    expect(categoryAllowed('FUEL', rows, null)).toBe('categoryInvalid')
+    expect(categoryAllowed('TRANSPORT', rows, null)).toBe('categoryHidden')
+    expect(categoryAllowed('c-old', rows, null)).toBe('categoryHidden')
+    expect(categoryAllowed('c-old', rows, 'c-old')).toBeNull()
+    expect(categoryAllowed('TRANSPORT', rows, 'RENT')).toBe('categoryHidden')
+    expect(categoryAllowed('RENT', rows, null)).toBeNull()
+    expect(categoryAllowed('c-ink', rows, null)).toBeNull()
+  })
+
+  it('the CSV writes a built-in\u2019s code and an added one\u2019s name, never an id', () => {
+    expect(categoryCsvCell('RENT', rows)).toBe('RENT')
+    expect(categoryCsvCell('c-ink', rows)).toBe('Printer ink')
+  })
+
+  it('parses the three Settings forms', () => {
+    expect(parseCategoryAdd({ name: '  Printer   ink ' })).toEqual({
+      ok: true,
+      value: { name: 'Printer ink' },
+    })
+    expect(parseCategoryAdd({ name: ' ' })).toEqual({
+      ok: false,
+      error: 'nameRequired',
+    })
+    expect(parseCategoryRename({ key: 'RENT', name: '' })).toEqual({
+      ok: true,
+      value: { key: 'RENT', name: '' },
+    })
+    expect(parseCategoryHide({ key: 'RENT', hidden: 'true' })).toEqual({
+      ok: true,
+      value: { key: 'RENT', hidden: true },
+    })
+    expect(parseCategoryHide({ key: 'RENT', hidden: 'yes' })).toEqual({
+      ok: false,
+      error: 'notFound',
+    })
   })
 })

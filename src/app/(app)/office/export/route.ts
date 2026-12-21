@@ -1,5 +1,6 @@
 import { currentUserCan, withCurrentOrg } from '@/lib/auth-context'
 import {
+  readOfficeCategories,
   readOfficeEmployees,
   readOfficeExpenses,
   readOfficeFunding,
@@ -24,6 +25,10 @@ export async function GET(request: Request): Promise<Response> {
       expenses: await readOfficeExpenses(tx),
       employees: await readOfficeEmployees(tx),
     })
-    return cashBookCsv(cashBookList(rows, raw), funding !== null)
+    return cashBookCsv(
+      cashBookList(rows, raw),
+      funding !== null,
+      await readOfficeCategories(tx),
+    )
   })
 }

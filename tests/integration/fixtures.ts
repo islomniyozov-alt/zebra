@@ -932,7 +932,7 @@ export async function seedOrganization(
       data: {
         organizationId,
         date: new Date('2026-12-01T00:00:00.000Z'),
-        category: 'RENT',
+        categoryKey: 'RENT',
         description: `Office rent ${tag}`,
         paidTo: 'Landlord',
         currency: 'TJS',
@@ -1007,6 +1007,12 @@ export async function seedOrganization(
         broughtBy: `Courier ${tag}`,
         enteredByUserId: user.id,
       },
+    }),
+  )
+  record(
+    'officeCategory',
+    await db.officeCategory.create({
+      data: { organizationId, name: `Printer ink ${tag}` },
     }),
   )
   record(

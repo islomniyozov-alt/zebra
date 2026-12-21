@@ -2275,6 +2275,22 @@ const en = {
   'office.settings.noTeams': 'None added yet.',
   'office.settings.teamName': 'Team name',
   'office.settings.addTeam': 'Add team',
+  'office.settings.categories': 'Expense categories',
+  'office.settings.categoriesBody':
+    'Rename, add or hide. A hidden category is not offered on a new expense; expenses that carry it keep it. Clear a built-in name to restore the original.',
+  'office.settings.categoryName': 'Category name',
+  'office.settings.addCategory': 'Add category',
+  'office.settings.rename': 'Rename',
+  'office.settings.hide': 'Hide',
+  'office.settings.show': 'Show',
+  'office.settings.hiddenNote': 'Hidden',
+  'office.category.hiddenSuffix': '(hidden)',
+  'office.filter.any': 'Any',
+  'office.filter.remove': 'Remove filter',
+  'office.error.categoryHidden':
+    'That category is hidden. Choose another, or show it in Settings → Dushanbe office.',
+  'office.error.categoryExists': 'A category with that name already exists.',
+  'office.error.lastCategory': 'At least one category must stay shown.',
   'office.error.amountRequired': 'Enter the amount.',
   'office.error.amountInvalid':
     'The amount must be a number with at most two decimals.',
@@ -6154,6 +6170,23 @@ const ru: Dictionary = {
   'office.settings.noTeams': 'Пока ни одного.',
   'office.settings.teamName': 'Название отдела',
   'office.settings.addTeam': 'Добавить отдел',
+  'office.settings.categories': 'Категории расходов',
+  'office.settings.categoriesBody':
+    'Переименуйте, добавьте или скройте. Скрытая категория не предлагается для нового расхода; расходы с ней её сохраняют. Очистите имя встроенной категории, чтобы вернуть исходное.',
+  'office.settings.categoryName': 'Название категории',
+  'office.settings.addCategory': 'Добавить категорию',
+  'office.settings.rename': 'Переименовать',
+  'office.settings.hide': 'Скрыть',
+  'office.settings.show': 'Показать',
+  'office.settings.hiddenNote': 'Скрыта',
+  'office.category.hiddenSuffix': '(скрыта)',
+  'office.filter.any': 'Любой',
+  'office.filter.remove': 'Убрать фильтр',
+  'office.error.categoryHidden':
+    'Эта категория скрыта. Выберите другую или покажите её в Настройки → Офис в Душанбе.',
+  'office.error.categoryExists': 'Категория с таким названием уже есть.',
+  'office.error.lastCategory':
+    'Хотя бы одна категория должна оставаться видимой.',
   'office.error.amountRequired': 'Введите сумму.',
   'office.error.amountInvalid':
     'Сумма должна быть числом, не более двух знаков после запятой.',

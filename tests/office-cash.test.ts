@@ -300,7 +300,7 @@ describe('OFFICE: the funding is not read (G3)', () => {
   })
 
   it('the CSV has no Cash left columns and no Cash-in row', () => {
-    const csv = cashBookCsv(office, false)
+    const csv = cashBookCsv(office, false, [])
     expect(csv).not.toContain('cash_left')
     expect(
       csv
@@ -308,7 +308,7 @@ describe('OFFICE: the funding is not read (G3)', () => {
         .slice(1)
         .some((line) => line.split(',')[1] === 'in'),
     ).toBe(false)
-    const owner = cashBookCsv(cashBookRows(data), true)
+    const owner = cashBookCsv(cashBookRows(data), true, [])
     expect(owner).toContain('cash_left_tjs')
     expect(
       owner
@@ -329,7 +329,7 @@ describe('one predicate: the page and the CSV list the same rows (§8.4)', () =>
   ]) {
     it(JSON.stringify(raw), () => {
       const listed = cashBookList(rows, raw)
-      const csvLines = cashBookCsv(listed, true).trimEnd().split('\r\n')
+      const csvLines = cashBookCsv(listed, true, []).trimEnd().split('\r\n')
       // Both sides above zero, so agreement is not two empty lists.
       expect(listed.length).toBeGreaterThan(0)
       expect(csvLines.length - 1).toBe(listed.length)

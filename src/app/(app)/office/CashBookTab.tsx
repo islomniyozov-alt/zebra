@@ -5,15 +5,19 @@ import type { MessageKey } from '@/lib/i18n'
 import type { RawParams } from '@/lib/list-view'
 import {
   CASH_KINDS,
+  categoryChoices,
+  categoryEntries,
+  categoryName,
   isCashKind,
-  OFFICE_CATEGORIES,
   officeRangeParams,
   officeToday,
+  readOfficeCategories,
   readOfficeEmployees,
   readOfficeExpenses,
   readOfficeFunding,
   readOfficeRates,
   type CashKind,
+  type OfficeBuiltInCategory,
 } from '@/lib/office'
 import {
   cashBookList,
@@ -27,14 +31,12 @@ import { monthKey } from '@/lib/office-pay'
 import { formatMinor, tjsToInput } from '@/lib/office-money'
 import { Table, type Column } from '@/components/ui/Table'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { FilterBar } from '@/components/ui/FilterBar'
 import { ListSearch } from '@/components/ui/ListSearch'
 import { Button } from '@/components/ui/Button'
 import { PageHeader } from '../_grid/PageHeader'
 import { GridFooterNav } from '../_grid/GridFooterNav'
-import { DateRangeFilter } from '../_grid/DateRangeFilter'
-import { rangeLabels } from '../_grid/date-range-labels'
 import { gridView } from '../_grid/grid-page'
+import { CashBookFilters } from './CashBookFilters'
 import { DeleteRow, RecordForm, type RecordValues } from './OfficeForms'
 import { OfficeTabs } from './OfficeTabs'
 import { formErrors, formWords, hrefWith, param, searchOf } from './office-page'
@@ -45,6 +47,12 @@ import { formErrors, formWords, hrefWith, param, searchOf } from './office-page'
 // record" and one ledger of every record, newest first, with the cash on hand
 // after each. Every row comes through `cashBookList`, the filter the CSV
 // calls too; the totals through `cashBookTotals`, over the range only (G5).
+//
+// THE PAGE IS FIVE THINGS (§9 H1, v11.79): the tabs, the search bar, the
+// totals, "Add record" and the ledger. Date, Type, Employee and Category sit
+// behind one Filters button (`CashBookFilters`), closed by default. Nothing
+// here adds, edits or deactivates an employee (H4) or edits a category (H5):
+// those live on the Employees tab and in Settings.
 //
 // CASH IN IS `office.funding:read` (§7 F2, §8 G3). For OFFICE the funding is
 // never read — its own transaction below, asked only when the session holds
@@ -94,6 +102,7 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
   const data = await withCurrentOrg('read', 'office', async (tx) => ({
     expenses: await readOfficeExpenses(tx),
     employees: await readOfficeEmployees(tx),
+    categories: await readOfficeCategories(tx),
     rates: formOpen ? await readOfficeRates(tx) : [],
   }))
   // A transaction of its own under `office.funding`, so the permission is
@@ -119,8 +128,10 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
   const back = hrefWith(PATH, search, { add: null, edit: null })
 
   const minor = (value: number) => formatMinor(value, locale)
-  const categoryLabel = (category: string) =>
-    t(`office.category.${category}` as MessageKey)
+  const builtInLabel = (code: OfficeBuiltInCategory) =>
+    t(`office.category.${code}` as MessageKey)
+  const categoryLabel = (key: string) =>
+    categoryName(key, data.categories, builtInLabel)
   const kindLabels = Object.fromEntries(
     CASH_KINDS.map((kind) => [kind, t(KIND_LABEL[kind])]),
   ) as Record<CashKind, string>
@@ -225,11 +236,14 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
       : []),
   ]
 
-  // The form's choices.
-  const categories = OFFICE_CATEGORIES.map((category) => ({
-    value: category,
-    label: categoryLabel(category),
-  }))
+  // The form's choices: shown categories, plus an edited expense's own (H5).
+  const hiddenSuffix = t('office.category.hiddenSuffix')
+  const filterCategories = categoryEntries(data.categories, builtInLabel).map(
+    (entry) => ({
+      value: entry.key,
+      label: entry.hidden ? `${entry.name} ${hiddenSuffix}` : entry.name,
+    }),
+  )
   const inactive = t('office.inactiveSuffix')
   const people = data.employees.map((employee) => ({
     value: employee.id,
@@ -240,13 +254,17 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
       ? null
       : (rows.find((row) => row.kind === edit.kind && row.id === edit.id) ??
         null)
+  const keep = editing?.category ?? null
+  const categories = categoryChoices(data.categories, builtInLabel, keep)
   const fresh: RecordValues = {
     id: null,
     kind: kinds[0] ?? 'expense',
     date: today,
     amount: '',
     currency: 'TJS',
-    category: 'OTHER',
+    category: categories.some((choice) => choice.value === 'OTHER')
+      ? 'OTHER'
+      : (categories[0]?.value ?? ''),
     description: '',
     paidTo: '',
     broughtBy: '',
@@ -260,7 +278,7 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
     date: row.date.toISOString().slice(0, 10),
     amount: tjsToInput(row.amountMinor),
     currency: row.currency,
-    category: row.category ?? 'OTHER',
+    category: row.category ?? '',
     description: row.description ?? '',
     paidTo: row.paidTo ?? '',
     broughtBy: row.broughtBy ?? '',
@@ -348,6 +366,27 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
           ) : null}
         </dl>
       </section>
+      <CashBookFilters
+        today={today}
+        types={visibleKinds.map((kind) => ({
+          value: kind,
+          label: kindLabels[kind],
+        }))}
+        people={people}
+        categories={filterCategories}
+        labels={{
+          open: t('batches.filters'),
+          date: t('office.field.date'),
+          from: t('loads.filter.range.from'),
+          to: t('loads.filter.range.to'),
+          type: t('office.cashBook.type'),
+          employee: t('office.field.person'),
+          category: t('office.field.category'),
+          any: t('office.filter.any'),
+          clear: t('office.filter.remove'),
+          clearAll: t('filter.clear'),
+        }}
+      />
       {adding ? (
         <RecordForm
           title={t('office.add.record')}
@@ -381,39 +420,6 @@ export async function CashBookTab({ raw }: { raw: RawParams }) {
           locale={locale}
         />
       ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-z3 border-b border-border bg-surface px-gutter py-z2">
-        <DateRangeFilter
-          fromParam="from"
-          toParam="to"
-          today={today}
-          labels={rangeLabels(t, 'office.field.date')}
-        />
-      </div>
-      <FilterBar
-        groups={[
-          {
-            param: 'type',
-            label: t('office.cashBook.type'),
-            choices: visibleKinds.map((kind) => ({
-              value: kind,
-              label: kindLabels[kind],
-            })),
-          },
-          {
-            param: 'staff',
-            label: t('office.field.person'),
-            choices: people,
-            truncate: true,
-          },
-          {
-            param: 'category',
-            label: t('office.field.category'),
-            choices: categories,
-          },
-        ]}
-        clearLabel={t('filter.clear')}
-        moreLabel={t('filter.more')}
-      />
       <Table
         columns={columns}
         rows={view.paged.rows}

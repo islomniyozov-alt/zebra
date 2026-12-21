@@ -4,12 +4,16 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { withCurrentOrg } from '@/lib/auth-context'
 import {
+  addOfficeCategory,
   addOfficeTeam,
   cashKindResource,
   deleteCashRecord,
   isCashKind,
   officeToday,
   parseCashRecord,
+  parseCategoryAdd,
+  parseCategoryHide,
+  parseCategoryRename,
   parseEmployeeForm,
   parsePaymentForm,
   parseRateForm,
@@ -17,6 +21,8 @@ import {
   saveCashRecord,
   saveOfficeEmployee,
   saveOfficePayment,
+  renameOfficeCategory,
+  setOfficeCategoryHidden,
   setOfficeEmployeeActive,
   setOfficeRate,
   type FormResult,
@@ -165,6 +171,54 @@ export async function addTeamAction(
   if (!parsed.ok) return { error: parsed.error }
   const result = await withCurrentOrg('update', 'organization', (tx, session) =>
     addOfficeTeam(tx, session, parsed.value),
+  )
+  if (!result.ok) return { error: result.error }
+  revalidatePath('/settings')
+  revalidatePath('/office', 'layout')
+  return { error: null }
+}
+
+/** Settings → Dushanbe office: add a category. OWNER and ADMIN only (§9 H5). */
+export async function addCategoryAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const parsed = parseCategoryAdd(fields(form))
+  if (!parsed.ok) return { error: parsed.error }
+  const result = await withCurrentOrg('update', 'organization', (tx, session) =>
+    addOfficeCategory(tx, session, parsed.value),
+  )
+  if (!result.ok) return { error: result.error }
+  revalidatePath('/settings')
+  revalidatePath('/office', 'layout')
+  return { error: null }
+}
+
+/** Settings → Dushanbe office: rename a category (§9 H5). */
+export async function renameCategoryAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const parsed = parseCategoryRename(fields(form))
+  if (!parsed.ok) return { error: parsed.error }
+  const result = await withCurrentOrg('update', 'organization', (tx, session) =>
+    renameOfficeCategory(tx, session, parsed.value),
+  )
+  if (!result.ok) return { error: result.error }
+  revalidatePath('/settings')
+  revalidatePath('/office', 'layout')
+  return { error: null }
+}
+
+/** Settings → Dushanbe office: hide or show a category (§9 H5). */
+export async function setCategoryHiddenAction(
+  _previous: OfficeFormState,
+  form: FormData,
+): Promise<OfficeFormState> {
+  const parsed = parseCategoryHide(fields(form))
+  if (!parsed.ok) return { error: parsed.error }
+  const result = await withCurrentOrg('update', 'organization', (tx, session) =>
+    setOfficeCategoryHidden(tx, session, parsed.value),
   )
   if (!result.ok) return { error: result.error }
   revalidatePath('/settings')

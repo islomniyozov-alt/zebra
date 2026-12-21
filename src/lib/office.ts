@@ -1,7 +1,4 @@
-import type {
-  OfficeCurrency,
-  OfficeExpenseCategory,
-} from '@/generated/prisma/client'
+import type { OfficeCurrency } from '@/generated/prisma/client'
 import type { TxClient } from './tenancy'
 import { dateRange } from './date-range'
 import { normalizeTypedDate, utcMidnight } from './typed-date'
@@ -56,7 +53,9 @@ export const OFFICE_CATEGORIES = [
   'EQUIPMENT',
   'TRANSPORT',
   'OTHER',
-] as const satisfies readonly OfficeExpenseCategory[]
+] as const
+/** A built-in category code. Settings may rename or hide one (brief §9 H5). */
+export type OfficeBuiltInCategory = (typeof OFFICE_CATEGORIES)[number]
 
 /**
  * THE BUILT-IN TEAMS, in the owner's order (addendum 2, brief §6 R10). A team
@@ -75,7 +74,7 @@ export type OfficeBuiltInTeam = (typeof OFFICE_TEAMS)[number]
 
 export const isOfficeCategory = (
   value: unknown,
-): value is OfficeExpenseCategory =>
+): value is OfficeBuiltInCategory =>
   (OFFICE_CATEGORIES as readonly unknown[]).includes(value)
 
 export const isBuiltInTeam = (value: unknown): value is OfficeBuiltInTeam =>
@@ -125,6 +124,292 @@ export function teamName(
   return customs.find((team) => team.id === key)?.name ?? key
 }
 
+// ── CATEGORIES (brief §9 H5, H6) ─────────────────────────────────────────────
+
+/**
+ * A row of `OfficeCategory`: a rename or hide of a built-in (`builtIn` set),
+ * or a category added in Settings (`builtIn` null, `name` set).
+ */
+export interface OfficeCategoryRow {
+  id: string
+  builtIn: string | null
+  name: string | null
+  hidden: boolean
+}
+
+/** One category as the screens list it, in THE order (H5). */
+export interface OfficeCategoryEntry {
+  /** What an expense stores: the built-in code, or the added row's id. */
+  key: string
+  name: string
+  builtIn: boolean
+  /** True when Settings renamed a built-in. */
+  renamed: boolean
+  hidden: boolean
+}
+
+const overrideOf = (code: string, rows: readonly OfficeCategoryRow[]) =>
+  rows.find((row) => row.builtIn === code)
+
+const addedRows = (rows: readonly OfficeCategoryRow[]) =>
+  rows.filter((row) => row.builtIn === null)
+
+/**
+ * THE category-key check (H6): a built-in code, or the id of a category added
+ * in THIS organization. Every expense write asks it, through `categoryAllowed`.
+ */
+export function officeCategoryKey(
+  key: string,
+  rows: readonly OfficeCategoryRow[],
+): boolean {
+  return isOfficeCategory(key) || addedRows(rows).some((row) => row.id === key)
+}
+
+/**
+ * EVERY category in THE order (H5): the built-ins but OTHER in their order,
+ * the added ones by name, then OTHER — hidden ones included, marked. Settings,
+ * the filter and `categoryChoices` all read this list.
+ */
+export function categoryEntries(
+  rows: readonly OfficeCategoryRow[],
+  label: (code: OfficeBuiltInCategory) => string,
+): OfficeCategoryEntry[] {
+  const builtIn = (code: OfficeBuiltInCategory): OfficeCategoryEntry => {
+    const override = overrideOf(code, rows)
+    return {
+      key: code,
+      name: override?.name ?? label(code),
+      builtIn: true,
+      renamed: (override?.name ?? null) !== null,
+      hidden: override?.hidden ?? false,
+    }
+  }
+  const added = addedRows(rows)
+    .map((row) => ({
+      key: row.id,
+      name: row.name ?? row.id,
+      builtIn: false,
+      renamed: false,
+      hidden: row.hidden,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  return [
+    ...OFFICE_CATEGORIES.filter((code) => code !== 'OTHER').map(builtIn),
+    ...added,
+    builtIn('OTHER'),
+  ]
+}
+
+/**
+ * The form's category select (H5): every SHOWN category, plus `keep` — the
+ * expense's own, when it is hidden — so editing never drops it.
+ */
+export function categoryChoices(
+  rows: readonly OfficeCategoryRow[],
+  label: (code: OfficeBuiltInCategory) => string,
+  keep: string | null,
+): { value: string; label: string }[] {
+  return categoryEntries(rows, label)
+    .filter((entry) => !entry.hidden || entry.key === keep)
+    .map((entry) => ({ value: entry.key, label: entry.name }))
+}
+
+/** A category key in words: the rename, the locale's label, or the added name. */
+export function categoryName(
+  key: string,
+  rows: readonly OfficeCategoryRow[],
+  label: (code: OfficeBuiltInCategory) => string,
+): string {
+  if (isOfficeCategory(key)) return overrideOf(key, rows)?.name ?? label(key)
+  return addedRows(rows).find((row) => row.id === key)?.name ?? key
+}
+
+/**
+ * A category in the CSV (H7): a built-in's CODE, as every CSV writes codes
+ * (§7.1.5); an added one's name. An added category's id never leaves.
+ */
+export function categoryCsvCell(
+  key: string,
+  rows: readonly OfficeCategoryRow[],
+): string {
+  if (isOfficeCategory(key)) return key
+  return addedRows(rows).find((row) => row.id === key)?.name ?? ''
+}
+
+const isHidden = (key: string, rows: readonly OfficeCategoryRow[]): boolean =>
+  isOfficeCategory(key)
+    ? (overrideOf(key, rows)?.hidden ?? false)
+    : (addedRows(rows).find((row) => row.id === key)?.hidden ?? false)
+
+/**
+ * THE "may this expense carry this category" rule (H5, H6): a key of this
+ * organization, and not hidden — unless it is the one the expense already
+ * carries (`current`), which editing keeps.
+ */
+export function categoryAllowed(
+  key: string,
+  rows: readonly OfficeCategoryRow[],
+  current: string | null,
+): OfficeFormError | null {
+  if (!officeCategoryKey(key, rows)) return 'categoryInvalid'
+  if (isHidden(key, rows) && key !== current) return 'categoryHidden'
+  return null
+}
+
+/** The categories Settings has touched. One statement. */
+export async function readOfficeCategories(
+  tx: TxClient,
+): Promise<OfficeCategoryRow[]> {
+  return tx.officeCategory.findMany({
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, builtIn: true, name: true, hidden: true },
+  })
+}
+
+/**
+ * A name in use (H5): another category's stored name, or a built-in's code,
+ * case aside. `except` is the key being renamed.
+ */
+function categoryNameTaken(
+  name: string,
+  rows: readonly OfficeCategoryRow[],
+  except: string | null,
+): boolean {
+  const lower = name.toLowerCase()
+  const codeClash = OFFICE_CATEGORIES.some(
+    (code) => code !== except && code.toLowerCase() === lower,
+  )
+  const nameClash = rows.some(
+    (row) =>
+      (row.builtIn ?? row.id) !== except &&
+      row.name !== null &&
+      row.name.toLowerCase() === lower,
+  )
+  return codeClash || nameClash
+}
+
+/** Add a category (H5). A name in use is refused by name. */
+export async function addOfficeCategory(
+  tx: TxClient,
+  actor: Actor,
+  input: { name: string },
+): Promise<FormResult<{ id: string }>> {
+  const rows = await readOfficeCategories(tx)
+  if (categoryNameTaken(input.name, rows, null))
+    return { ok: false, error: 'categoryExists' }
+  const created = await tx.officeCategory.create({
+    data: {
+      organizationId: actor.organizationId,
+      name: input.name,
+      createdByUserId: actor.userId,
+    },
+    select: { id: true },
+  })
+  return { ok: true, value: created }
+}
+
+/**
+ * Rename a category (H5). A built-in gets (or updates) its override row; an
+ * empty name on a built-in puts the locale's label back. An added category
+ * must keep a name.
+ */
+export async function renameOfficeCategory(
+  tx: TxClient,
+  actor: Actor,
+  input: { key: string; name: string },
+): Promise<FormResult<{ key: string }>> {
+  const rows = await readOfficeCategories(tx)
+  if (!officeCategoryKey(input.key, rows))
+    return { ok: false, error: 'notFound' }
+  const name = input.name === '' ? null : input.name
+  if (name === null && !isOfficeCategory(input.key))
+    return { ok: false, error: 'nameRequired' }
+  if (name !== null && categoryNameTaken(name, rows, input.key))
+    return { ok: false, error: 'categoryExists' }
+  await writeCategory(tx, actor, input.key, { name })
+  return { ok: true, value: { key: input.key } }
+}
+
+/**
+ * Hide or show a category (H5). The last shown one cannot be hidden: an
+ * expense must always have a category to be added with.
+ */
+export async function setOfficeCategoryHidden(
+  tx: TxClient,
+  actor: Actor,
+  input: { key: string; hidden: boolean },
+): Promise<FormResult<{ key: string }>> {
+  const rows = await readOfficeCategories(tx)
+  if (!officeCategoryKey(input.key, rows))
+    return { ok: false, error: 'notFound' }
+  if (input.hidden) {
+    const shown = categoryEntries(rows, (code) => code).filter(
+      (entry) => !entry.hidden && entry.key !== input.key,
+    )
+    if (shown.length === 0) return { ok: false, error: 'lastCategory' }
+  }
+  await writeCategory(tx, actor, input.key, { hidden: input.hidden })
+  return { ok: true, value: { key: input.key } }
+}
+
+/** One write for a rename or a hide: a built-in's override row, or the added row. */
+async function writeCategory(
+  tx: TxClient,
+  actor: Actor,
+  key: string,
+  data: { name?: string | null; hidden?: boolean },
+): Promise<void> {
+  if (isOfficeCategory(key)) {
+    await tx.officeCategory.upsert({
+      where: {
+        organizationId_builtIn: {
+          organizationId: actor.organizationId,
+          builtIn: key,
+        },
+      },
+      create: {
+        organizationId: actor.organizationId,
+        builtIn: key,
+        createdByUserId: actor.userId,
+        ...data,
+      },
+      update: data,
+    })
+    return
+  }
+  await tx.officeCategory.update({ where: { id: key }, data })
+}
+
+/** Settings → add a category: a name, spaces collapsed (H5). */
+export function parseCategoryAdd(fields: Fields): FormResult<{ name: string }> {
+  const name = text(fields, 'name').replace(/\s+/g, ' ')
+  if (name === '') return { ok: false, error: 'nameRequired' }
+  return { ok: true, value: { name } }
+}
+
+/** Settings → rename: the key and the new name (empty on a built-in = reset). */
+export function parseCategoryRename(
+  fields: Fields,
+): FormResult<{ key: string; name: string }> {
+  const key = text(fields, 'key')
+  if (key === '') return { ok: false, error: 'notFound' }
+  return {
+    ok: true,
+    value: { key, name: text(fields, 'name').replace(/\s+/g, ' ') },
+  }
+}
+
+/** Settings → hide or show: the key and `hidden` as `true` / `false`. */
+export function parseCategoryHide(
+  fields: Fields,
+): FormResult<{ key: string; hidden: boolean }> {
+  const key = text(fields, 'key')
+  const hidden = text(fields, 'hidden')
+  if (key === '' || (hidden !== 'true' && hidden !== 'false'))
+    return { ok: false, error: 'notFound' }
+  return { ok: true, value: { key, hidden: hidden === 'true' } }
+}
+
 /** THE soft-delete predicate (brief D5). Every reader of the books uses it. */
 export const liveOfficeRow = { deletedAt: null } as const
 
@@ -142,7 +427,8 @@ interface StoredAmounts {
 export interface OfficeExpenseRow extends StoredAmounts {
   id: string
   date: Date
-  category: OfficeExpenseCategory
+  /** A category key: a built-in code or an added category's id (§9). */
+  category: string
   description: string
   paidTo: string | null
   enteredByName: string | null
@@ -211,7 +497,7 @@ export async function readOfficeExpenses(
     select: {
       id: true,
       date: true,
-      category: true,
+      categoryKey: true,
       description: true,
       paidTo: true,
       ...amountColumns,
@@ -219,8 +505,9 @@ export async function readOfficeExpenses(
       enteredBy: { select: { name: true } },
     },
   })
-  return rows.map(({ enteredBy, ...row }) => ({
+  return rows.map(({ enteredBy, categoryKey, ...row }) => ({
     ...row,
+    category: categoryKey,
     enteredByName: enteredBy?.name ?? null,
   }))
 }
@@ -447,6 +734,9 @@ export type OfficeFormError =
   | 'dateRequired'
   | 'dateInvalid'
   | 'categoryInvalid'
+  | 'categoryHidden'
+  | 'categoryExists'
+  | 'lastCategory'
   | 'descriptionRequired'
   | 'currencyInvalid'
   | 'noRate'
@@ -493,7 +783,8 @@ function parseEntered(fields: Fields): FormResult<EnteredAmount> {
 
 export interface ExpenseInput extends EnteredAmount {
   date: string
-  category: OfficeExpenseCategory
+  /** A key; `saveOfficeExpense` checks it against the organization's (H6). */
+  category: string
   description: string
   paidTo: string | null
 }
@@ -505,8 +796,7 @@ export function parseExpenseForm(
   const date = parseDate(text(fields, 'date'), today)
   if (!date.ok) return date
   const category = text(fields, 'category')
-  if (!isOfficeCategory(category))
-    return { ok: false, error: 'categoryInvalid' }
+  if (category === '') return { ok: false, error: 'categoryInvalid' }
   const description = text(fields, 'description')
   if (description === '') return { ok: false, error: 'descriptionRequired' }
   const amount = parseEntered(fields)
@@ -690,18 +980,26 @@ export async function saveOfficeExpense(
   id: string | null,
   input: ExpenseInput,
 ): Promise<FormResult<{ id: string }>> {
+  let current: string | null = null
   if (id !== null) {
     const live = await tx.officeExpense.findFirst({
       where: { id, ...liveOfficeRow },
-      select: { id: true },
+      select: { id: true, categoryKey: true },
     })
     if (!live) return { ok: false, error: 'notFound' }
+    current = live.categoryKey
   }
+  const refused = categoryAllowed(
+    input.category,
+    await readOfficeCategories(tx),
+    current,
+  )
+  if (refused !== null) return { ok: false, error: refused }
   const amounts = await amountsOn(tx, input.date, input)
   if (!amounts.ok) return amounts
   const data = {
     date: utcMidnight(input.date),
-    category: input.category,
+    categoryKey: input.category,
     description: input.description,
     paidTo: input.paidTo,
     ...amounts.value,

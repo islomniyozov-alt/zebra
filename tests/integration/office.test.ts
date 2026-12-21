@@ -4,7 +4,12 @@ import { withOrg } from '@/lib/tenancy'
 import { LOAD_WRITE_TIMEOUT_MS } from '@/lib/loads'
 import { changeUserRole } from '@/lib/users'
 import {
+  addOfficeCategory,
   addOfficeTeam,
+  OFFICE_CATEGORIES,
+  readOfficeCategories,
+  renameOfficeCategory,
+  setOfficeCategoryHidden,
   deleteOfficeAdvance,
   deleteOfficeExpense,
   deleteOfficeFunding,
@@ -845,5 +850,174 @@ describe('the OFFICE role, from /users', () => {
       changeUserRole(tx, orgA.organizationId, actor, user.id, 'MANAGER'),
     )
     expect(back).toMatchObject({ ok: true, from: 'OFFICE', to: 'MANAGER' })
+  })
+})
+
+// ── CATEGORIES IN SETTINGS (§9 H5, H6; migration 86) ─────────────────────────
+
+describe('expense categories are renamed, added and hidden in Settings', () => {
+  it('an added category carries expenses, and its name is refused twice', async () => {
+    const added = ok(
+      await inOrg(orgA, (tx) =>
+        addOfficeCategory(tx, actorOf(orgA), { name: `Printer ink ${nonce}` }),
+      ),
+    )
+    expect(
+      await inOrg(orgA, (tx) =>
+        addOfficeCategory(tx, actorOf(orgA), {
+          name: `PRINTER INK ${nonce}`,
+        }),
+      ),
+    ).toEqual({ ok: false, error: 'categoryExists' })
+    expect(
+      await inOrg(orgA, (tx) =>
+        addOfficeCategory(tx, actorOf(orgA), { name: 'rent' }),
+      ),
+    ).toEqual({ ok: false, error: 'categoryExists' })
+    const saved = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgA),
+          null,
+          expenseInput({ category: added.id }),
+        ),
+      ),
+    )
+    const row = await owner.officeExpense.findUniqueOrThrow({
+      where: { id: saved.id },
+      select: { categoryKey: true },
+    })
+    expect(row.categoryKey).toBe(added.id)
+    // Another organization's category is not a key there (RLS + H6).
+    expect(
+      await inOrg(orgB, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgB),
+          null,
+          expenseInput({ category: added.id }),
+        ),
+      ),
+    ).toEqual({ ok: false, error: 'categoryInvalid' })
+  })
+
+  it('a rename of a built-in is one override row, and clearing it restores the label', async () => {
+    ok(
+      await inOrg(orgA, (tx) =>
+        renameOfficeCategory(tx, actorOf(orgA), {
+          key: 'COFFEE_KITCHEN',
+          name: `Tea ${nonce}`,
+        }),
+      ),
+    )
+    ok(
+      await inOrg(orgA, (tx) =>
+        renameOfficeCategory(tx, actorOf(orgA), {
+          key: 'COFFEE_KITCHEN',
+          name: `Tea and coffee ${nonce}`,
+        }),
+      ),
+    )
+    const rows = await inOrg(orgA, (tx) => readOfficeCategories(tx))
+    const overrides = rows.filter((row) => row.builtIn === 'COFFEE_KITCHEN')
+    expect(overrides).toHaveLength(1)
+    expect(overrides[0]?.name).toBe(`Tea and coffee ${nonce}`)
+    ok(
+      await inOrg(orgA, (tx) =>
+        renameOfficeCategory(tx, actorOf(orgA), {
+          key: 'COFFEE_KITCHEN',
+          name: '',
+        }),
+      ),
+    )
+    const after = await inOrg(orgA, (tx) => readOfficeCategories(tx))
+    expect(after.find((row) => row.builtIn === 'COFFEE_KITCHEN')?.name).toBe(
+      null,
+    )
+  })
+
+  it('a hidden category is refused on a new expense and kept on its own', async () => {
+    const kept = ok(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgA),
+          null,
+          expenseInput({ category: 'TRANSPORT' }),
+        ),
+      ),
+    )
+    ok(
+      await inOrg(orgA, (tx) =>
+        setOfficeCategoryHidden(tx, actorOf(orgA), {
+          key: 'TRANSPORT',
+          hidden: true,
+        }),
+      ),
+    )
+    expect(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgA),
+          null,
+          expenseInput({ category: 'TRANSPORT' }),
+        ),
+      ),
+    ).toEqual({ ok: false, error: 'categoryHidden' })
+    // Editing the expense that already carries it keeps it.
+    expect(
+      await inOrg(orgA, (tx) =>
+        saveOfficeExpense(
+          tx,
+          actorOf(orgA),
+          kept.id,
+          expenseInput({ category: 'TRANSPORT', description: 'Taxi' }),
+        ),
+      ),
+    ).toEqual({ ok: true, value: { id: kept.id } })
+    // And it is still listed and filtered by.
+    const expenses = await inOrg(orgA, (tx) => readOfficeExpenses(tx))
+    expect(
+      expenses.filter((row) => row.category === 'TRANSPORT').length,
+    ).toBeGreaterThan(0)
+    ok(
+      await inOrg(orgA, (tx) =>
+        setOfficeCategoryHidden(tx, actorOf(orgA), {
+          key: 'TRANSPORT',
+          hidden: false,
+        }),
+      ),
+    )
+  })
+
+  it('the last shown category cannot be hidden', async () => {
+    const added = await inOrg(orgB, (tx) => readOfficeCategories(tx))
+    const keys = [
+      ...OFFICE_CATEGORIES,
+      ...added.filter((row) => row.builtIn === null).map((row) => row.id),
+    ]
+    const [last, ...rest] = keys
+    for (const key of rest)
+      ok(
+        await inOrg(orgB, (tx) =>
+          setOfficeCategoryHidden(tx, actorOf(orgB), { key, hidden: true }),
+        ),
+      )
+    expect(
+      await inOrg(orgB, (tx) =>
+        setOfficeCategoryHidden(tx, actorOf(orgB), {
+          key: last!,
+          hidden: true,
+        }),
+      ),
+    ).toEqual({ ok: false, error: 'lastCategory' })
+    for (const key of rest)
+      ok(
+        await inOrg(orgB, (tx) =>
+          setOfficeCategoryHidden(tx, actorOf(orgB), { key, hidden: false }),
+        ),
+      )
   })
 })
