@@ -84,6 +84,8 @@ export default async function TripsImportPage() {
           countDelivered: t('trips.count.delivered'),
           countCrewSeated: t('trips.count.crewSeated'),
           countClosed: t('trips.count.closed'),
+          countVoided: t('trips.count.voided'),
+          restoreVoided: t('trips.restoreVoided'),
           crewRefusalsTitle: t('trips.crewRefusals'),
           summary: t('trips.summary'),
           crewTripCount: t('trips.crew.tripCount'),

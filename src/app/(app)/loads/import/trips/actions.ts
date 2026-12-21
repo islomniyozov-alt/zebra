@@ -28,6 +28,7 @@ import {
 import { crewSeatFor, groupCrewRefusals, type CrewSeat } from '@/lib/trips-crew'
 import { saveTripCrewAlias } from '@/lib/trips-crew-alias'
 import { INTEGRATION_USER_AGENT } from '@/lib/load-activity'
+import { restoreLoads } from '@/lib/load-void'
 import { EMPTY_TRIPS_IMPORT, type TripsImportState } from './state'
 
 // Loads → Import → Amazon Relay TRIPS (Phase 6 §3a's sibling).
@@ -72,6 +73,13 @@ export async function tripsImportAction(
   // leaves the rate for somebody who may enter one. Same posture as the board
   // importer beside it, decided by the same permission.
   const maySeeMoney = await currentUserCan('update', 'load.financials')
+
+  // A VOIDED TRIP COMES BACK ONLY WHEN ASKED (TMS §6.7 v11.80), and only by
+  // a person who may Undo a void — a dispatcher's import does not un-void
+  // what accounting voided.
+  const mayRestoreVoided = await currentUserCan('update', 'load.void')
+  const restoreVoided =
+    mayRestoreVoided && formData.get('restoreVoided') === '1'
 
   const csv = String(formData.get('csv') ?? '')
   const companyId = String(formData.get('companyId') ?? '')
@@ -196,6 +204,7 @@ export async function tripsImportAction(
           addsActuals: t('trips.action.addsActuals'),
           marksDelivered: t('trips.action.marksDelivered'),
           closedHistory: t('trips.action.closedHistory'),
+          voided: t('trips.action.voided'),
           seatsCrew: t('trips.action.seatsCrew'),
           truckByPlate: t('trips.crew.truckByPlate'),
           driver: t('trips.crew.driver'),
@@ -223,6 +232,8 @@ export async function tripsImportAction(
     unchangedCount: 0,
     cancelledCount: 0,
     closedCount: 0,
+    voidedCount: 0,
+    mayRestoreVoided,
     deliveredCount: 0,
     crewSeatedCount: 0,
     skippedLegTotal: plan.trips.reduce(
@@ -286,6 +297,8 @@ export async function tripsImportAction(
   // report settled freight as needing nothing, which is true and beside the
   // point: the import DECLINED to touch it, and that is the fact.
   view.closedCount = view.rows.filter((row) => row.action === 'closed').length
+  // VOIDED EARLIER (v11.80): skipped, and never booked a second time.
+  view.voidedCount = view.rows.filter((row) => row.action === 'voided').length
   // COUNTED OFF THE ROWS, not recomputed from the plan. The row is what the
   // dispatcher reads, so a number beside it that came from anywhere else is a
   // second reader free to disagree with the first.
@@ -361,7 +374,13 @@ export async function tripsImportAction(
         const resolveCrew = await resolveTripCrew(tx, chunk)
 
         for (const trip of chunk) {
-          const write = await planTripWrite(tx, trip)
+          let write = await planTripWrite(tx, trip)
+          // RESTORED FIRST, WHEN ASKED (v11.80): Undo, then the trip is
+          // applied to the load as to any existing one.
+          if (write.action === 'enrich' && write.isVoided && restoreVoided) {
+            await restoreLoads(tx, [write.loadId], 'full')
+            write = { ...write, isVoided: false }
+          }
           // A REFUSED TRIP IS WRITTEN WITHOUT ITS CREW, not skipped. The freight
           // ran and belongs on the books; the seat is what could not be decided,
           // and the preview named it so somebody can fix the roster and re-upload.

@@ -60,6 +60,11 @@ export const RESOURCES = [
   // being protected. See PHASE-5-BRIEF flag 9.
   // ─────────────────────────────────────────────────────────────────────────
   'load.financials',
+  // VOID, ONE LOAD OR MANY (TMS §6.7 v11.80, owner's brief 2026-12-21): any
+  // number of loads, and Undo. OWNER and ADMIN by EVERYTHING, ACCOUNTING by
+  // name. A role with `load:delete` and not this voids one uncrewed load at a
+  // time (`voidScopeOf`, load-void.ts).
+  'load.void',
   'driver.pay',
   // The other two money-on-a-non-money-screen fields, added in Phase 3's
   // sweep. Both existed as COLUMNS with no resource covering them, so they
@@ -503,6 +508,8 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     ...CLAIMS_READ,
     ...MONEY_READ,
     ...MONEY_WRITE,
+    // Void any number of loads, and Undo (TMS §6.7 v11.80).
+    'load.void:update',
     ...RECORDS_READ,
     ...RECORDS_WRITE,
     'report:export',

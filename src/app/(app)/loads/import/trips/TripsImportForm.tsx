@@ -70,6 +70,8 @@ export interface TripsImportLabels {
   countDelivered: string
   countCrewSeated: string
   countClosed: string
+  countVoided: string
+  restoreVoided: string
   crewRefusalsTitle: string
   summary: string
   crewTripCount: string
@@ -317,6 +319,11 @@ export function TripsImportForm({
                 {labels.countClosed.replace('{n}', String(plan.closedCount))}
               </li>
             ) : null}
+            {plan.voidedCount > 0 ? (
+              <li className="text-ink-3" data-trips-voided>
+                {labels.countVoided.replace('{n}', String(plan.voidedCount))}
+              </li>
+            ) : null}
           </ul>
 
           {plan.rows.length > 0 ? (
@@ -496,8 +503,20 @@ export function TripsImportForm({
             </p>
           ) : null}
 
+          {/* VOIDED EARLIER (§6.7 v11.80): skipped unless this is ticked, and
+           * offered only to a person who may Undo a void. */}
+          {plan.voidedCount > 0 && plan.mayRestoreVoided ? (
+            <label className="flex items-center gap-z2 text-sm text-ink-2">
+              <input type="checkbox" name="restoreVoided" value="1" />
+              {labels.restoreVoided.replace('{n}', String(plan.voidedCount))}
+            </label>
+          ) : null}
+
           <div className="flex flex-wrap gap-z3">
-            {plan.createCount + plan.enrichCount > 0 ? (
+            {plan.createCount +
+              plan.enrichCount +
+              (plan.mayRestoreVoided ? plan.voidedCount : 0) >
+            0 ? (
               <>
                 {/* The signature of exactly this plan. Its presence is what
                  * turns the next submit from a preview into a write. */}

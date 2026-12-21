@@ -23,6 +23,10 @@ export interface TripsPlanView {
   cancelledCount: number
   /** Loads another system billed and was paid for. Refused whole. */
   closedCount: number
+  /** Trips whose only load was voided. Skipped unless restored (v11.80). */
+  voidedCount: number
+  /** Whether this person may tick "Restore the voided loads" (`load.void`). */
+  mayRestoreVoided: boolean
   /** What the write would file as delivered — the POD, at the file's time. */
   deliveredCount: number
   /** Trips whose driver or truck this import would put in an empty seat. */

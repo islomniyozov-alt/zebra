@@ -37,12 +37,18 @@ export const FILTER_PARAMS = [
   'driver',
   'status',
   'billing',
+  // The voided list (§6.7 v11.80).
+  'voided',
 ] as const
 
 interface Props {
   selected: { customer: string | null; driver: string | null }
+  /** Whether this person may void, and so is offered the voided list (v11.80). */
+  showVoided?: boolean
   labels: {
     open: string
+    /** "Voided loads" (§6.7 v11.80). */
+    voided?: string
     dates: string
     picksUpToday: string
     deliversThisWeek: string
@@ -72,7 +78,8 @@ export function activeFilterCount(params: URLSearchParams): number {
   return (
     (view !== null && (PRESETS as readonly string[]).includes(view) ? 1 : 0) +
     (params.get('customer') ? 1 : 0) +
-    (params.get('driver') ? 1 : 0)
+    (params.get('driver') ? 1 : 0) +
+    (params.get('voided') === '1' ? 1 : 0)
   )
 }
 
@@ -81,7 +88,7 @@ export function anyFilter(params: URLSearchParams): boolean {
   return FILTER_PARAMS.some((key) => params.get(key) !== null)
 }
 
-export function LoadFilters({ selected, labels }: Props) {
+export function LoadFilters({ selected, showVoided = false, labels }: Props) {
   const { params, replace } = useListWriter()
   const view = params.get('view')
   const count = activeFilterCount(params)
@@ -129,6 +136,32 @@ export function LoadFilters({ selected, labels }: Props) {
         selectedLabel={selected.driver}
         labels={labels.driver}
       />
+      {/* THE VOIDED LIST (§6.7 v11.80): voided loads in place of live ones.
+       * It has no tabs and no named view, so both go with it. */}
+      {showVoided && labels.voided ? (
+        <button
+          type="button"
+          data-voided-toggle
+          aria-pressed={params.get('voided') === '1'}
+          onClick={() =>
+            replace((query) => {
+              if (query.get('voided') === '1') {
+                query.delete('voided')
+                return
+              }
+              query.set('voided', '1')
+              query.delete('tab')
+              query.delete('view')
+            })
+          }
+          className={cx(
+            'h-control-compact self-start rounded-control border px-z2 text-xs font-medium',
+            params.get('voided') === '1' ? CONTROL_ON : CONTROL_IDLE,
+          )}
+        >
+          {labels.voided}
+        </button>
+      ) : null}
       {/* EVERY FILTER ON THE ROW, NEVER THE TAB: a tab is a question, not a
        * narrowing of one. */}
       {anyFilter(params) ? (

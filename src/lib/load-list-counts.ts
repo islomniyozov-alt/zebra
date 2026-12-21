@@ -330,7 +330,12 @@ function baseSql(
   companyScopes: readonly string[],
   ctx: ViewContext,
 ): Prisma.Sql {
-  const parts: Prisma.Sql[] = [Prisma.sql`l."deletedAt" IS NULL`]
+  // `?voided=1` (v11.80): voided loads in place of live ones.
+  const parts: Prisma.Sql[] = [
+    params.voided
+      ? Prisma.sql`l."deletedAt" IS NOT NULL`
+      : Prisma.sql`l."deletedAt" IS NULL`,
+  ]
   if (companyScopes.length > 0) {
     parts.push(Prisma.sql`l."companyId" = ANY(${[...companyScopes]}::text[])`)
   }

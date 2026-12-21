@@ -34,6 +34,8 @@ export interface TripRowLabels {
   unchanged: string
   cancelled: string
   closedHistory: string
+  /** "load was voided — skipped" (TMS §6.7 v11.80). */
+  voided: string
   addsStops: string
   addsMiles: string
   addsActuals: string
@@ -105,6 +107,7 @@ export type TripWriteView =
       isDelivered: boolean
       isCancelled: boolean
       isClosedHistory: boolean
+      isVoided: boolean
       hasDriver: boolean
       hasTruck: boolean
     }
@@ -120,7 +123,7 @@ export interface TripRowView {
   lane: string
   stops: number
   miles: string
-  action: 'create' | 'enrich' | 'unchanged' | 'cancelled' | 'closed'
+  action: 'create' | 'enrich' | 'unchanged' | 'cancelled' | 'closed' | 'voided'
   actionDetail: string
   skippedLegs: number
   unresolved: string[]
@@ -172,7 +175,7 @@ export function filesAsDelivered(
 ): boolean {
   if (trip.stage !== 'finished') return false
   if (write.action === 'create') return true
-  if (write.isCancelled || write.isClosedHistory) return false
+  if (write.isCancelled || write.isClosedHistory || write.isVoided) return false
   return !write.isDelivered
 }
 
@@ -226,6 +229,9 @@ export function tripRowView(
   // touch settled freight rather than found nothing to do.
   const closed = enriching?.isClosedHistory === true
 
+  // AND A VOIDED LOAD (v11.80): skipped whole, never booked again.
+  const voided = enriching?.isVoided === true
+
   // ── WHAT THE CREW COLUMNS WOULD DO ────────────────────────────────────────
   //
   // SEATED ONLY WHERE A SEAT IS ACTUALLY EMPTY. A trip whose driver resolves
@@ -240,6 +246,7 @@ export function tripRowView(
     seatable &&
       !cancelled &&
       !closed &&
+      !voided &&
       ((crew.driverId !== null && driverSeatFree) ||
         (crew.truckId !== null && truckSeatFree)),
   )
@@ -275,11 +282,13 @@ export function tripRowView(
         ? 'create'
         : closed
           ? 'closed'
-          : cancelled
-            ? 'cancelled'
-            : unchanged
-              ? 'unchanged'
-              : 'enrich',
+          : voided
+            ? 'voided'
+            : cancelled
+              ? 'cancelled'
+              : unchanged
+                ? 'unchanged'
+                : 'enrich',
     actionDetail:
       // A CREATE FROM A COMPLETED EXPORT SAYS SO. The row used to read "to
       // book" for a trip that had already run, which was true of the write at
@@ -296,19 +305,21 @@ export function tripRowView(
             .join(', ')
         : closed
           ? labels.closedHistory
-          : cancelled
-            ? labels.cancelled
-            : unchanged
-              ? labels.unchanged
-              : [
-                  enriching!.hasStops ? null : labels.addsStops,
-                  enriching!.hasMiles ? null : labels.addsMiles,
-                  willAddActuals ? labels.addsActuals : null,
-                  willDeliver ? labels.marksDelivered : null,
-                  seatsCrew ? seatsCrewWords : null,
-                ]
-                  .filter(Boolean)
-                  .join(', '),
+          : voided
+            ? labels.voided
+            : cancelled
+              ? labels.cancelled
+              : unchanged
+                ? labels.unchanged
+                : [
+                    enriching!.hasStops ? null : labels.addsStops,
+                    enriching!.hasMiles ? null : labels.addsMiles,
+                    willAddActuals ? labels.addsActuals : null,
+                    willDeliver ? labels.marksDelivered : null,
+                    seatsCrew ? seatsCrewWords : null,
+                  ]
+                    .filter(Boolean)
+                    .join(', '),
     skippedLegs: trip.cancelledLegs,
     unresolved,
     driver: trip.driverNames.join(', ') || '—',

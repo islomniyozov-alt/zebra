@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useState } from 'react'
+import { useActionState, useCallback, useState } from 'react'
 import { Table, type Column } from '@/components/ui/Table'
 import { StatusBadge } from '@/components/ui/StatusBadge'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -10,6 +10,7 @@ import { operationalTone } from '@/lib/status'
 import type { LoadOperationalStatus } from '@/generated/prisma/client'
 import { assignCrewAction } from './needs-crew-actions'
 import { NEEDS_CREW_INITIAL } from './needs-crew-state'
+import { VoidControls, type VoidLabels } from './VoidControls'
 
 // ---------------------------------------------------------------------------
 // ALL LOADS → NEEDS CREW (TMS §6.7 v11.76, owner's brief 2026-12-19).
@@ -67,6 +68,9 @@ export function NeedsCrewTable({
   drivers,
   trucks,
   mayAssign,
+  voidScope = null,
+  viewTotal = 0,
+  voidLabels,
   labels,
 }: {
   rows: readonly NeedsCrewRow[]
@@ -74,6 +78,14 @@ export function NeedsCrewTable({
   trucks: readonly Option[]
   /** `load:update`. Without it: no selects, no boxes, no buttons. */
   mayAssign: boolean
+  /**
+   * Void on this tab too (§6.7 v11.80): `full` any number, `single` one row
+   * with no driver and no truck. Null: no Void.
+   */
+  voidScope?: 'full' | 'single' | null
+  /** Every load the tab holds, for "Select all N in this view". */
+  viewTotal?: number
+  voidLabels?: VoidLabels
   labels: NeedsCrewLabels
 }) {
   const [state, submit, pending] = useActionState(
@@ -81,6 +93,14 @@ export function NeedsCrewTable({
     NEEDS_CREW_INITIAL,
   )
   const [ticked, setTicked] = useState(0)
+  const resetTicked = useCallback(() => setTicked(0), [])
+  // A BOX FOR WHOEVER CAN ACT ON IT: assign, void, or both.
+  const selectable = mayAssign || voidScope !== null
+  const offerFor =
+    !mayAssign && voidScope === 'single'
+      ? (row: NeedsCrewRow) => row.driver === null && row.truck === null
+      : undefined
+  const offered = offerFor ? rows.filter(offerFor).length : rows.length
 
   const picker = (name: string, options: readonly Option[], label: string) => (
     <select
@@ -216,26 +236,47 @@ export function NeedsCrewTable({
       }}
       className="flex flex-col"
     >
-      {mayAssign && ticked > 0 ? (
+      {selectable ? (
         <div
           data-needs-crew-bar
-          className="flex flex-wrap items-center gap-z2 border-b border-border bg-accent-soft px-gutter py-z2"
+          className={
+            ticked > 0
+              ? 'flex flex-wrap items-center gap-z2 border-b border-border bg-accent-soft px-gutter py-z2'
+              : 'flex flex-wrap items-center gap-z2 px-gutter empty:hidden'
+          }
         >
-          <span className="text-sm font-medium text-ink">
-            {labels.selected.replace('{n}', String(ticked))}
-          </span>
-          {picker('bulkDriver', drivers, labels.driver)}
-          {picker('bulkTruck', trucks, labels.truck)}
-          <Button
-            type="submit"
-            name="bulk"
-            value="1"
-            variant="primary"
-            size="compact"
-            disabled={pending}
-          >
-            {labels.assignSelected}
-          </Button>
+          {ticked > 0 ? (
+            <span className="text-sm font-medium text-ink">
+              {labels.selected.replace('{n}', String(ticked))} —
+            </span>
+          ) : null}
+          {mayAssign && ticked > 0 ? (
+            <>
+              {picker('bulkDriver', drivers, labels.driver)}
+              {picker('bulkTruck', trucks, labels.truck)}
+              <Button
+                type="submit"
+                name="bulk"
+                value="1"
+                variant="primary"
+                size="compact"
+                disabled={pending}
+              >
+                {labels.assignSelected}
+              </Button>
+            </>
+          ) : null}
+          {voidScope !== null && voidLabels ? (
+            <VoidControls
+              ticked={ticked}
+              offered={offered}
+              viewTotal={viewTotal}
+              scope={voidScope}
+              mode="void"
+              onDone={resetTicked}
+              labels={voidLabels}
+            />
+          ) : null}
         </div>
       ) : null}
 
@@ -267,7 +308,9 @@ export function NeedsCrewTable({
         rowKey={(row) => row.id}
         caption={labels.caption}
         selection={
-          mayAssign ? { name: 'load', label: labels.select } : undefined
+          selectable
+            ? { name: 'load', label: labels.select, offerFor }
+            : undefined
         }
         empty={<EmptyState title={labels.emptyTitle} body={labels.emptyBody} />}
       />

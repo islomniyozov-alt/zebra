@@ -952,6 +952,13 @@ export interface TripEnrichFacts {
    * another system would appear in a driver's settleable set for this week.
    */
   isClosedHistory: boolean
+  /**
+   * VOIDED (TMS §6.7 v11.80): the trip's only load was voided. Skipped whole,
+   * as a cancelled one is — and NOT booked a second time, which is why the
+   * match reads voided loads at all. The import restores it only when the
+   * person ticked "Restore the voided loads this file names".
+   */
+  isVoided: boolean
   /** Somebody already put a driver in the seat. Enrichment never moves it. */
   hasDriver: boolean
   /** Same for the truck. */
@@ -971,11 +978,14 @@ export async function planTripWrite(
   const existing = await tx.load.findFirst({
     // EXACT. No prefix stripping, no case folding, no trimming beyond what the
     // parser already did.
-    where: { referenceNumber: trip.tripId, deletedAt: null },
+    // VOIDED LOADS INCLUDED (v11.80), live ones first: a voided trip must be
+    // seen as voided, or the import would book it a second time.
+    where: { referenceNumber: trip.tripId },
     select: TRIP_LOAD_FACTS,
-    // THE OLDEST, so this and `planTripWrites` pick the same load when two
-    // carry one Trip ID. Unordered, `findFirst` was whichever the plan met.
-    orderBy: { id: 'asc' },
+    // THE OLDEST LIVE ONE, so this and `planTripWrites` pick the same load
+    // when two carry one Trip ID. Unordered, `findFirst` was whichever the
+    // plan met.
+    orderBy: TRIP_LOAD_ORDER,
   })
   return decisionFor(existing)
 }
@@ -1008,9 +1018,9 @@ export async function planTripWrites(
     tripIds.length === 0
       ? []
       : await tx.load.findMany({
-          where: { referenceNumber: { in: tripIds }, deletedAt: null },
+          where: { referenceNumber: { in: tripIds } },
           select: { ...TRIP_LOAD_FACTS, referenceNumber: true },
-          orderBy: { id: 'asc' },
+          orderBy: TRIP_LOAD_ORDER,
         })
   const oldest = new Map<string, (typeof loads)[number]>()
   for (const load of loads) {
@@ -1023,9 +1033,16 @@ export async function planTripWrites(
   )
 }
 
+/** Live loads before voided ones, then the oldest: both readers' order. */
+const TRIP_LOAD_ORDER = [
+  { deletedAt: { sort: 'asc', nulls: 'first' } },
+  { id: 'asc' },
+] as const satisfies Prisma.LoadOrderByWithRelationInput[]
+
 /** The columns both readers take, so the two cannot drift apart. */
 const TRIP_LOAD_FACTS = {
   id: true,
+  deletedAt: true,
   dispatchedMiles: true,
   linehaulCents: true,
   operationalStatus: true,
@@ -1068,6 +1085,7 @@ function decisionFor(existing: TripLoadFacts | null): TripWriteDecision {
     hasActuals: existing.stops.length > 0,
     isCancelled: existing.isCancelled,
     isClosedHistory: existing.billingStatus === 'CLOSED_IN_DATATRUCK',
+    isVoided: existing.deletedAt !== null,
     hasDriver: existing.driverId !== null,
     hasTruck: existing.truckId !== null,
     isDelivered:
@@ -1107,6 +1125,16 @@ export async function enrichLoad(
   // had promised exactly the part that got refused.
   //
   // FIRST, BEFORE ANY WRITE, so this cannot become "refuses some of it".
+  // AND A VOIDED LOAD THE SAME WAY (v11.80): somebody removed it; a file
+  // arriving afterwards does not bring it back on its own.
+  if (existing.isVoided) {
+    return {
+      kind: 'unchanged',
+      loadId,
+      tripId: trip.tripId,
+      reason: 'the load is voided',
+    }
+  }
   if (existing.isCancelled) {
     return {
       kind: 'unchanged',

@@ -30,6 +30,7 @@ const LABELS = {
   addsActuals: 'adds actual times',
   marksDelivered: 'marks delivered',
   closedHistory: 'closed history — untouched',
+  voided: 'load was voided — skipped',
   seatsCrew: 'seats the crew',
   truckByPlate: 'truck by plate',
   driver: 'driver',
@@ -106,6 +107,7 @@ describe('a confirmer who may see money', () => {
       view(true, {}, {
         action: 'enrich',
         isClosedHistory: false,
+        isVoided: false,
         hasDriver: false,
         hasTruck: false,
         hasStops: false,
@@ -123,6 +125,7 @@ describe('a confirmer who may see money', () => {
       view(true, {}, {
         action: 'enrich',
         isClosedHistory: false,
+        isVoided: false,
         hasDriver: false,
         hasTruck: false,
         hasStops: false,
@@ -176,6 +179,7 @@ describe('what would land, decided once', () => {
       rateThatWouldLand(trip(), {
         action: 'enrich',
         isClosedHistory: false,
+        isVoided: false,
         hasDriver: false,
         hasTruck: false,
         hasStops: true,
@@ -227,6 +231,7 @@ describe('the preview says what a Finished re-import will do', () => {
       {
         action: 'enrich',
         isClosedHistory: false,
+        isVoided: false,
         hasDriver: false,
         hasTruck: false,
         hasStops: true,
@@ -273,6 +278,7 @@ describe('the preview says what a Finished re-import will do', () => {
       {
         action: 'enrich',
         isClosedHistory: false,
+        isVoided: false,
         hasDriver: false,
         hasTruck: false,
         hasStops: true,
@@ -476,6 +482,7 @@ describe('what would be filed as delivered', () => {
     isDelivered: false,
     isCancelled: false,
     isClosedHistory: false,
+    isVoided: false,
     hasDriver: false,
     hasTruck: false,
     ...over,
@@ -569,6 +576,7 @@ describe('the crew on the row', () => {
         isDelivered: true,
         isCancelled: false,
         isClosedHistory: false,
+        isVoided: false,
         hasDriver: true,
         hasTruck: true,
       },

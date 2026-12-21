@@ -138,6 +138,12 @@ interface LoadsTableProps {
     truck: boolean
     trailer: boolean
   }
+  /**
+   * The checkbox per row for the selection bar (§6.7 v11.80), or absent for a
+   * role that may not void. `uncrewed`: only rows with no driver and no truck
+   * are offered — a Dispatcher's one-load void.
+   */
+  selectable?: { label: string; offer: 'all' | 'uncrewed' }
 }
 
 /**
@@ -166,6 +172,7 @@ export function LoadsTable({
   statusLabels,
   billingLabels,
   mayOpen,
+  selectable,
 }: LoadsTableProps) {
   const params = useSearchParams()
   const router = useRouter()
@@ -443,6 +450,18 @@ export function LoadsTable({
         />
       )}
       rows={rows}
+      selection={
+        selectable
+          ? {
+              name: 'load',
+              label: selectable.label,
+              offerFor:
+                selectable.offer === 'uncrewed'
+                  ? (row) => row.drivers.length === 0 && row.truckId === null
+                  : undefined,
+            }
+          : undefined
+      }
       rowKey={(row) => row.id}
       rowHref={(row) => `/loads/${row.id}`}
       stripeTone={stripeTone}

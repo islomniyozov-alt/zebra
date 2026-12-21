@@ -52,6 +52,11 @@ export interface LoadListParams {
   delivery?: DateRange | null
   customer?: string
   driver?: string
+  /**
+   * `?voided=1` (TMS §6.7 v11.80): voided loads IN PLACE OF live ones, under
+   * every other filter. The one switch on `deletedAt`, in both spellings.
+   */
+  voided?: boolean
 }
 
 export function readLoadListParams(
@@ -69,6 +74,7 @@ export function readLoadListParams(
     view === 'pickup' || view === 'delivery'
       ? { which: view, range: dateRange(one('from'), one('to')) }
       : null
+  const voided = one('voided') === '1'
   return {
     status: one('status'),
     billing: one('billing'),
@@ -84,6 +90,11 @@ export function readLoadListParams(
       (legacy?.which === 'delivery' ? legacy.range : null),
     customer: one('customer'),
     driver: one('driver'),
+    voided,
+    // THE VOIDED LIST HAS NO TABS AND NO NAMED VIEW (v11.80): Needs crew and
+    // the dated views carry their own `deletedAt: null`, so either would
+    // always be empty there.
+    ...(voided ? { tab: undefined, view: undefined } : {}),
   }
 }
 
@@ -107,7 +118,7 @@ export function loadListWhere(
 ): LoadListWhere {
   const base: Prisma.LoadWhereInput = {
     AND: [
-      { deletedAt: null },
+      params.voided ? { deletedAt: { not: null } } : { deletedAt: null },
       scope,
       params.company ? { companyId: params.company } : {},
       loadSearchWhere(params.ref, ctx),

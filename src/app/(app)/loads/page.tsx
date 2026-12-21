@@ -18,6 +18,9 @@ import { documentsLabel } from '@/lib/load-list-rows'
 import { isLoadTab, LOAD_TABS } from '@/lib/load-tabs'
 import { readNeedsCrewExtras } from '@/lib/needs-crew'
 import { NeedsCrewTable } from './NeedsCrewTable'
+import { voidedFacts, voidScopeOf } from '@/lib/load-void'
+import { LoadSelection } from './LoadSelection'
+import { VoidedTable } from './VoidedTable'
 import { renderDateOnly } from '@/lib/stop-time'
 import { DENSITIES } from '@/lib/preferences'
 import {
@@ -152,6 +155,7 @@ export default async function LoadsPage({
     filterLabels,
     density,
     visibleLoadColumns,
+    voidScope,
   } = await readCurrentOrg('read', 'load', async (reader, session) => {
     const data = await readLoadListData(
       reader,
@@ -189,7 +193,8 @@ export default async function LoadsPage({
           ),
         )
       : plan.visible
-    return { ...data, visibleLoadColumns }
+    // WHO MAY VOID (§6.7 v11.80), from the one function the write asks.
+    return { ...data, visibleLoadColumns, voidScope: voidScopeOf(session) }
   })
 
   const companyCount = authorities.length
@@ -290,6 +295,38 @@ export default async function LoadsPage({
           ),
         )
       : null
+  // THE VOIDED LIST (§6.7 v11.80): one read more, on that list only — when
+  // each was voided, and by whom.
+  const voidedList = listParams.voided === true
+  const voided = voidedList
+    ? await withCurrentOrg('read', 'load', (tx) =>
+        voidedFacts(
+          tx,
+          rows.map((row) => row.id),
+        ),
+      )
+    : null
+  const scope = voidScope === 'none' ? null : voidScope
+  const voidLabels = {
+    selected: t('loads.selected'),
+    assignCrew: t('loads.assignCrew'),
+    void: t('loads.void'),
+    restore: t('loads.void.restore'),
+    selectAll: t('loads.void.selectAll'),
+    allSelected: t('loads.void.allSelected'),
+    clear: t('loads.void.clear'),
+    title: t('loads.void.title'),
+    restoreTitle: t('loads.void.restoreTitle'),
+    refusedTitle: t('loads.void.refusedTitle'),
+    confirm: t('loads.void.confirm'),
+    restoreConfirm: t('loads.void.restoreConfirm'),
+    cancel: t('loads.void.cancel'),
+  }
+  const uncrewed = (row: LoadRow) =>
+    row.drivers.length === 0 && row.truckId === null
+  const offered = (offer: 'full' | 'single') =>
+    offer === 'full' ? rows.length : rows.filter(uncrewed).length
+
   const statusWords = Object.fromEntries(
     [...ALL_OPERATIONAL, 'ASSIGNED' as const].map((word) => [
       word,
@@ -325,25 +362,42 @@ export default async function LoadsPage({
       {/* SIX TABS, EACH WITH ITS COUNT, from the one grouped statement. Zero
        * is shown: "Dispatched 0" says the board is clear. New load sits at
        * the row's end, the page's one action. */}
-      <Tabs
-        label={t('loads.tabs')}
-        active={activeTab}
-        hrefFor={tabHref}
-        tabs={(['all', ...LOAD_TABS] as const).map((key) => ({
-          key,
-          label: t(`loads.tab.${key}`),
-          count: counts.tabs[key],
-        }))}
-        trailing={
-          mayCreate ? (
-            <Link href="/loads/new">
-              <Button variant="primary" size="compact">
-                {t('loads.add')}
-              </Button>
-            </Link>
-          ) : null
-        }
-      />
+      {voidedList ? (
+        <div
+          data-voided-head
+          className="flex flex-wrap items-center justify-between gap-z3 border-b border-border px-gutter py-z2"
+        >
+          <p className="text-sm font-medium text-ink">
+            {t('loads.voided.title')} · {matching.toLocaleString()}
+          </p>
+          <Link
+            href="/loads"
+            className="text-sm font-medium text-accent hover:underline"
+          >
+            {t('loads.voided.back')}
+          </Link>
+        </div>
+      ) : (
+        <Tabs
+          label={t('loads.tabs')}
+          active={activeTab}
+          hrefFor={tabHref}
+          tabs={(['all', ...LOAD_TABS] as const).map((key) => ({
+            key,
+            label: t(`loads.tab.${key}`),
+            count: counts.tabs[key],
+          }))}
+          trailing={
+            mayCreate ? (
+              <Link href="/loads/new">
+                <Button variant="primary" size="compact">
+                  {t('loads.add')}
+                </Button>
+              </Link>
+            ) : null
+          }
+        />
+      )}
 
       {/* THE SEARCH BAR (§7.4 v11.75), its own row under the tabs, on
        * `?ref=` as before: every word must match, against any field
@@ -363,8 +417,10 @@ export default async function LoadsPage({
       >
         <LoadFilters
           selected={filterLabels}
+          showVoided={scope !== null}
           labels={{
             open: t('loads.filter.filter'),
+            voided: t('loads.filter.voided'),
             dates: t('loads.filter.dates'),
             picksUpToday: t('loads.view.picksUpToday'),
             deliversThisWeek: t('loads.view.deliversThisWeek'),
@@ -431,7 +487,51 @@ export default async function LoadsPage({
         />
       </div>
 
-      {crew !== null ? (
+      {voided !== null ? (
+        <LoadSelection
+          offered={scope === null ? 0 : offered(scope)}
+          viewTotal={matching}
+          scope={scope ?? 'single'}
+          mode="restore"
+          assignHref={null}
+          labels={voidLabels}
+        >
+          <VoidedTable
+            rows={rows.map((row) => {
+              const facts = voided[row.id]
+              return {
+                id: row.id,
+                loadNumber: row.loadNumber,
+                reference: row.reference,
+                operationalStatus: row.operationalStatus,
+                statusWord: statusWords[row.statusWord] ?? row.statusWord,
+                deliveryDate: row.deliveryDate,
+                voidedAt:
+                  facts?.at == null
+                    ? '—'
+                    : (renderDateOnly(facts.at, locale) ?? '—'),
+                voidedBy: facts?.by ?? '—',
+                uncrewed: uncrewed(row),
+              }
+            })}
+            offer={
+              scope === null ? null : scope === 'full' ? 'all' : 'uncrewed'
+            }
+            labels={{
+              caption: t('loads.voided.title'),
+              load: t('loads.column.load'),
+              reference: t('loads.column.reference'),
+              status: t('loads.column.status'),
+              deliveryDate: t('loads.column.deliveryDate'),
+              voidedAt: t('loads.voided.at'),
+              voidedBy: t('loads.voided.by'),
+              select: t('needsCrew.select'),
+              emptyTitle: t('loads.voided.empty.title'),
+              emptyBody: t('loads.voided.empty.body'),
+            }}
+          />
+        </LoadSelection>
+      ) : crew !== null ? (
         <NeedsCrewTable
           rows={rows.map((row) => {
             const seats = crew.loads[row.id]
@@ -451,6 +551,9 @@ export default async function LoadsPage({
           drivers={crew.drivers}
           trucks={crew.trucks}
           mayAssign={mayAssignCrew}
+          voidScope={scope}
+          viewTotal={matching}
+          voidLabels={voidLabels}
           labels={{
             caption: t('loads.tab.needsCrew'),
             load: t('loads.column.load'),
@@ -471,84 +574,101 @@ export default async function LoadsPage({
           }}
         />
       ) : (
-        <LoadsTable
-          rows={rows}
-          // §6.3 as amended: the company column exists only where there is more
-          // than one authority to tell apart.
-          showCompanyColumn={companyCount > 1}
-          // §7.1.7 as amended 2026-11-16: twelve on this list.
-          columnCap={gridColumnCap('loads.loads')}
-          visible={visibleLoadColumns}
-          mayOpen={{
-            customer: mayOpenCustomer,
-            driver: mayOpenDriver,
-            truck: mayOpenTruck,
-            trailer: mayOpenTrailer,
-          }}
-          statusLabels={Object.fromEntries(
-            [...ALL_OPERATIONAL, 'ASSIGNED' as const].map((word) => [
-              word,
-              t(loadStatusWordKey(word)),
-            ]),
-          )}
-          billingLabels={Object.fromEntries(
-            ALL_BILLING.map((status) => [status, t(billingLabelKey(status))]),
-          )}
-          expandLabels={{
-            expand: t('loads.expand'),
-            collapse: t('loads.collapse'),
-            stops: t('loads.detail.stops'),
-            notes: t('loads.detail.notes'),
-            notesNone: t('loads.detail.notesNone'),
-            notesLoading: t('loads.detail.notesLoading'),
-            notesFailed: t('loads.detail.notesFailed'),
-            warnings: t('loads.detail.warnings'),
-            warningsNone: t('loads.detail.warningsNone'),
-            stopTypes: {
-              PICKUP: t('loads.stopType.PICKUP'),
-              DELIVERY: t('loads.stopType.DELIVERY'),
-              INTERMEDIATE: t('loads.stopType.INTERMEDIATE'),
-            },
-            warningNames: warningLabels(t),
-          }}
-          menuLabels={{
-            menu: t('loads.menu'),
-            open: t('loads.menu.open'),
-            copy: t('loads.copyNumber'),
-            copied: t('loads.copiedNumber'),
-            copyFailed: t('loads.copyFailed'),
-            attachPod: t('loads.menu.attachPod'),
-          }}
-          labels={{
-            caption: t('loads.title'),
-            warnings: t('warning.column'),
-            warningCount: t('warning.count'),
-            warningClear: t('warning.clear'),
-            warningNames: warningLabels(t),
-            load: t('loads.column.load'),
-            reference: t('loads.column.reference'),
-            company: t('loads.column.company'),
-            customer: t('loads.column.customer'),
-            driver: t('loads.column.driver'),
-            pickup: t('loads.column.pickup'),
-            delivery: t('loads.column.delivery'),
-            deliveryDate: t('loads.column.deliveryDate'),
-            truck: t('loads.column.truck'),
-            trailer: t('loads.column.trailer'),
-            documents: t('loads.column.documents'),
-            status: t('loads.column.status'),
-            billing: t('loads.column.billing'),
-            rate: t('loads.column.rate'),
-            copy: t('loads.copyNumber'),
-            copied: t('loads.copiedNumber'),
-            copyFailed: t('loads.copyFailed'),
-            emptyTitle: t('loads.empty.title'),
-            emptyBody: t('loads.empty.body'),
-            emptyFilteredTitle: t('loads.emptyFiltered.title'),
-            emptyFilteredBody: t('loads.emptyFiltered.body'),
-            clearFilters: t('loads.filter.clear'),
-          }}
-        />
+        <LoadSelection
+          offered={scope === null ? 0 : offered(scope)}
+          viewTotal={matching}
+          scope={scope ?? 'single'}
+          mode="void"
+          assignHref={tabHref('needsCrew')}
+          labels={voidLabels}
+        >
+          <LoadsTable
+            rows={rows}
+            selectable={
+              scope === null
+                ? undefined
+                : {
+                    label: t('needsCrew.select'),
+                    offer: scope === 'full' ? 'all' : 'uncrewed',
+                  }
+            }
+            // §6.3 as amended: the company column exists only where there is more
+            // than one authority to tell apart.
+            showCompanyColumn={companyCount > 1}
+            // §7.1.7 as amended 2026-11-16: twelve on this list.
+            columnCap={gridColumnCap('loads.loads')}
+            visible={visibleLoadColumns}
+            mayOpen={{
+              customer: mayOpenCustomer,
+              driver: mayOpenDriver,
+              truck: mayOpenTruck,
+              trailer: mayOpenTrailer,
+            }}
+            statusLabels={Object.fromEntries(
+              [...ALL_OPERATIONAL, 'ASSIGNED' as const].map((word) => [
+                word,
+                t(loadStatusWordKey(word)),
+              ]),
+            )}
+            billingLabels={Object.fromEntries(
+              ALL_BILLING.map((status) => [status, t(billingLabelKey(status))]),
+            )}
+            expandLabels={{
+              expand: t('loads.expand'),
+              collapse: t('loads.collapse'),
+              stops: t('loads.detail.stops'),
+              notes: t('loads.detail.notes'),
+              notesNone: t('loads.detail.notesNone'),
+              notesLoading: t('loads.detail.notesLoading'),
+              notesFailed: t('loads.detail.notesFailed'),
+              warnings: t('loads.detail.warnings'),
+              warningsNone: t('loads.detail.warningsNone'),
+              stopTypes: {
+                PICKUP: t('loads.stopType.PICKUP'),
+                DELIVERY: t('loads.stopType.DELIVERY'),
+                INTERMEDIATE: t('loads.stopType.INTERMEDIATE'),
+              },
+              warningNames: warningLabels(t),
+            }}
+            menuLabels={{
+              menu: t('loads.menu'),
+              open: t('loads.menu.open'),
+              copy: t('loads.copyNumber'),
+              copied: t('loads.copiedNumber'),
+              copyFailed: t('loads.copyFailed'),
+              attachPod: t('loads.menu.attachPod'),
+            }}
+            labels={{
+              caption: t('loads.title'),
+              warnings: t('warning.column'),
+              warningCount: t('warning.count'),
+              warningClear: t('warning.clear'),
+              warningNames: warningLabels(t),
+              load: t('loads.column.load'),
+              reference: t('loads.column.reference'),
+              company: t('loads.column.company'),
+              customer: t('loads.column.customer'),
+              driver: t('loads.column.driver'),
+              pickup: t('loads.column.pickup'),
+              delivery: t('loads.column.delivery'),
+              deliveryDate: t('loads.column.deliveryDate'),
+              truck: t('loads.column.truck'),
+              trailer: t('loads.column.trailer'),
+              documents: t('loads.column.documents'),
+              status: t('loads.column.status'),
+              billing: t('loads.column.billing'),
+              rate: t('loads.column.rate'),
+              copy: t('loads.copyNumber'),
+              copied: t('loads.copiedNumber'),
+              copyFailed: t('loads.copyFailed'),
+              emptyTitle: t('loads.empty.title'),
+              emptyBody: t('loads.empty.body'),
+              emptyFilteredTitle: t('loads.emptyFiltered.title'),
+              emptyFilteredBody: t('loads.emptyFiltered.body'),
+              clearFilters: t('loads.filter.clear'),
+            }}
+          />
+        </LoadSelection>
       )}
 
       {/* ── THE PAGER ────────────────────────────────────────────────────
