@@ -5,7 +5,7 @@ import { withCurrentOrg } from '@/lib/auth-context'
 import { getLocaleContext } from '@/lib/locale'
 import type { MessageKey } from '@/lib/i18n'
 import { readLoadListParams } from '@/lib/load-list'
-import { runVoid } from '@/lib/load-void'
+import { rebuildDrafts, runVoid, type InTransaction } from '@/lib/load-void'
 import { can } from '@/lib/permissions'
 import { SETTLEMENT_BATCH_TIMEOUT_MS } from '@/lib/settlement-batch'
 import type { VoidState } from './void-state'
@@ -43,6 +43,7 @@ export async function voidAction(
     summary: null,
     error: null,
     body: null,
+    undoIds: [],
   }
 
   const { outcome, maySeeMoney } = await withCurrentOrg(
@@ -97,13 +98,28 @@ export async function voidAction(
     }
   }
 
+  // EACH BATCH IN ITS OWN TRANSACTION, after the void committed (§6.7 v11.82).
+  const inTransaction: InTransaction = (fn) =>
+    withCurrentOrg('read', 'load', (tx) => fn(tx), {
+      timeoutMs: SETTLEMENT_BATCH_TIMEOUT_MS,
+    })
+  const drafts = await rebuildDrafts(inTransaction, outcome.draftBatches)
+
   revalidatePath('/loads')
   const summary = [
     t(
       outcome.mode === 'void' ? 'loads.void.done' : 'loads.void.restored',
     ).replace('{n}', String(outcome.count)),
-    outcome.draftsRebuilt > 0
-      ? t('loads.void.drafts').replace('{n}', String(outcome.draftsRebuilt))
+    drafts.rebuilt > 0
+      ? t('loads.void.drafts').replace('{n}', String(drafts.rebuilt))
+      : null,
+    drafts.failed.length > 0
+      ? t('loads.void.notRebuilt').replace(
+          '{batches}',
+          drafts.failed
+            .map((batch) => batch.batchNumber ?? t('loads.void.unnumbered'))
+            .join(', '),
+        )
       : null,
   ]
     .filter(Boolean)
@@ -114,6 +130,8 @@ export async function voidAction(
     count: 0,
     summary,
     refused: refusedLines,
+    // ONE UNDO FOR THE WHOLE ACTION: exactly the loads this void wrote.
+    undoIds: outcome.mode === 'void' ? outcome.ids : [],
     writes: previous.writes + 1,
   }
 }

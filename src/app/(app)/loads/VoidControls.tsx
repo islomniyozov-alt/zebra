@@ -43,6 +43,9 @@ export interface VoidLabels {
   confirm: string
   restoreConfirm: string
   cancel: string
+  undo: string
+  working: string
+  restoring: string
 }
 
 export function VoidControls({
@@ -75,6 +78,8 @@ export function VoidControls({
   const all = allAt === state.writes && ticked > 0 && ticked === offered
   const setAll = (on: boolean) => setAllAt(on ? state.writes : null)
   const [closed, setClosed] = useState(-1)
+  /** What is in flight, so the dialog can say it is working (§6.7 v11.82). */
+  const [sent, setSent] = useState<'preview' | 'confirm'>('preview')
   const anchor = useRef<HTMLInputElement>(null)
 
   // AFTER A WRITE the boxes are cleared, and the page has been revalidated.
@@ -90,6 +95,22 @@ export function VoidControls({
     if (!form) return
     const data = new FormData(form)
     data.set('voidStep', step)
+    setSent(step)
+    startTransition(() => dispatch(data))
+  }
+
+  /**
+   * ONE UNDO FOR THE WHOLE ACTION (§6.7 v11.82): exactly the loads the last
+   * Void wrote, as the server returned them — not the boxes, which are clear.
+   * The server re-checks them under Undo's own rule (`planRestore`).
+   */
+  const undo = () => {
+    const data = new FormData()
+    data.set('voidMode', 'restore')
+    data.set('voidStep', 'confirm')
+    data.set('voidQuery', params.toString())
+    for (const id of state.undoIds) data.append('load', id)
+    setSent('preview')
     startTransition(() => dispatch(data))
   }
 
@@ -155,6 +176,17 @@ export function VoidControls({
           }
         >
           {state.error ?? state.summary}
+          {state.step === 'done' && state.undoIds.length > 0 ? (
+            <button
+              type="button"
+              onClick={undo}
+              disabled={pending}
+              data-void-undo
+              className="ms-z2 text-sm font-medium text-accent hover:underline"
+            >
+              {labels.undo}
+            </button>
+          ) : null}
           {state.refused.length > 0 && state.step === 'done' ? (
             <span className="block text-ink-2">
               {labels.refusedTitle} {state.refused.join(' · ')}
@@ -200,6 +232,14 @@ export function VoidControls({
           <p className="text-ink" data-void-body>
             {state.body ?? String(n)}
           </p>
+          {pending && sent === 'confirm' ? (
+            <p role="status" className="text-ink-2" data-void-working>
+              {(mode === 'void' ? labels.working : labels.restoring).replace(
+                '{n}',
+                String(state.count),
+              )}
+            </p>
+          ) : null}
           {state.refused.length > 0 ? (
             <div>
               <p className="font-medium text-ink">{labels.refusedTitle}</p>

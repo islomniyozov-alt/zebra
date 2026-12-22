@@ -888,6 +888,13 @@ const en = {
   'loads.void.done': '{n} loads voided.',
   'loads.void.restored': '{n} loads restored.',
   'loads.void.drafts': '{n} unposted statements rebuilt without them.',
+  'loads.void.notRebuilt':
+    'Not rebuilt: {batches} — open the batch and Refresh it.',
+  'loads.void.unnumbered': 'an unnumbered batch',
+  'loads.void.undo': 'Undo',
+  'loads.void.working':
+    'Voiding {n} loads… rebuilding Unposted statements can take a minute.',
+  'loads.void.restoring': 'Restoring {n} loads…',
   'loads.void.refused.closedHistory': 'closed in Datatruck',
   'loads.void.refused.factored': 'filed with the factor',
   'loads.void.refused.paymentApplied': 'a payment is applied',
@@ -4834,6 +4841,13 @@ const ru: Dictionary = {
   'loads.void.done': 'Аннулировано грузов: {n}.',
   'loads.void.restored': 'Возвращено грузов: {n}.',
   'loads.void.drafts': 'Пересобрано неразнесённых ведомостей: {n}.',
+  'loads.void.notRebuilt':
+    'Не пересобрано: {batches} — откройте пакет и нажмите «Обновить».',
+  'loads.void.unnumbered': 'пакет без номера',
+  'loads.void.undo': 'Отменить',
+  'loads.void.working':
+    'Аннулируем грузы ({n})… пересборка неразнесённых ведомостей может занять минуту.',
+  'loads.void.restoring': 'Возвращаем грузы ({n})…',
   'loads.void.refused.closedHistory': 'закрыт в Datatruck',
   'loads.void.refused.factored': 'передан фактору',
   'loads.void.refused.paymentApplied': 'по нему есть оплата',

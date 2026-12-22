@@ -12,7 +12,14 @@ import {
 import { SETTLEABLE_LOAD } from '@/lib/settlements'
 import { loadCountGroups } from '@/lib/load-list-counts'
 import { readLoadListParams } from '@/lib/load-list'
-import { runVoid, type VoidRequest } from '@/lib/load-void'
+import {
+  rebuildDrafts,
+  runVoid,
+  type InTransaction,
+  type VoidRequest,
+} from '@/lib/load-void'
+import { voidSettlement } from '@/lib/settlements'
+import { draftNumberFor } from '@/lib/settlement-number'
 import { enrichLoad, planTripWrite, planTripWrites } from '@/lib/trips-writer'
 import type { PlannedTrip } from '@/lib/trips-import'
 import type { AuthorizedSession } from '@/lib/permissions'
@@ -71,6 +78,9 @@ const request = (over: Partial<VoidRequest>): VoidRequest => ({
 
 const run = (role: Role, over: Partial<VoidRequest>) =>
   inOrg((tx) => runVoid(tx, session(role), request(over), NOW))
+
+/** Each batch's rebuild in its own transaction, as the action does (v11.82). */
+const eachInOwn: InTransaction = (fn) => inOrg(fn)
 
 beforeAll(async () => {
   owner = retryingClient(process.env.DIRECT_DATABASE_URL!)
@@ -375,7 +385,16 @@ describe('statements', () => {
     expect(await linesOf()).toEqual([keep, gone].sort())
 
     const done = await run('ACCOUNTING', { ids: [gone] })
-    expect(done).toMatchObject({ kind: 'done', count: 1, draftsRebuilt: 1 })
+    expect(done).toMatchObject({ kind: 'done', count: 1, ids: [gone] })
+    if (done.kind !== 'done') return
+    expect(done.draftBatches.map((batch) => batch.id)).toEqual([opened.batchId])
+    // THE VOID COMMITTED BEFORE THE REBUILD RAN: the draft still carries it
+    // until `rebuildDrafts` runs the batch in a transaction of its own.
+    expect(await linesOf()).toEqual([keep, gone].sort())
+    expect(await rebuildDrafts(eachInOwn, done.draftBatches)).toEqual({
+      rebuilt: 1,
+      failed: [],
+    })
     expect(await linesOf()).toEqual([keep])
 
     // A later rebuild of the same draft does not bring it back.
@@ -388,6 +407,142 @@ describe('statements', () => {
     )
     expect(settleable).toBe(0)
   })
+})
+
+describe('a Void statement keeps its placeholder (owner’s report 2026-12-22)', () => {
+  it('a rebuild steps past the number a Void statement holds, and the void of its load goes through', async () => {
+    // THE 500 ON DEV: an Unposted statement voided keeps `DRAFT-<batch>-<driver>`;
+    // the driver's freight is settleable again, so the batch's next rebuild
+    // made that driver a draft under the same number and Postgres refused it.
+    const WEEK3 = weekOf(new Date(Date.UTC(2026, 7, 26)))
+    const first = await trip(driverId, WEEK3)
+    const opened = await inOrg((tx) =>
+      openBatch(tx, {
+        organizationId,
+        period: WEEK3,
+        statementDate: WEEK3.end,
+        companyId,
+      }),
+    )
+    expect(opened.ok).toBe(true)
+    if (!opened.ok) return
+    const base = draftNumberFor(opened.batchId, driverId)
+    const draft = await owner.settlement.findFirstOrThrow({
+      where: { batchId: opened.batchId, driverId, status: 'DRAFT' },
+      select: { id: true, settlementNumber: true },
+    })
+    expect(draft.settlementNumber).toBe(base)
+    expect((await inOrg((tx) => voidSettlement(tx, draft.id))).ok).toBe(true)
+
+    // The driver's freight comes back; the Void row still holds `base`.
+    const second = await trip(driverId, WEEK3)
+    const refreshed = await inOrg((tx) => refreshDraft(tx, opened.batchId))
+    expect(refreshed.ok).toBe(true)
+    const rows = await owner.settlement.findMany({
+      where: { batchId: opened.batchId, driverId },
+      select: { status: true, settlementNumber: true },
+      orderBy: { status: 'asc' },
+    })
+    // BOTH SIDES: the Void row keeps its number and the new draft has its own.
+    expect(rows).toEqual([
+      { status: 'DRAFT', settlementNumber: `${base}-2` },
+      { status: 'VOID', settlementNumber: base },
+    ])
+
+    // And voiding a load on that batch — the owner's case — rebuilds it.
+    const done = await run('ACCOUNTING', { ids: [second] })
+    expect(done).toMatchObject({ kind: 'done', count: 1 })
+    if (done.kind !== 'done') return
+    expect(await rebuildDrafts(eachInOwn, done.draftBatches)).toEqual({
+      rebuilt: 1,
+      failed: [],
+    })
+    const lines = await owner.settlementLoadLine.findMany({
+      where: { settlement: { batchId: opened.batchId } },
+      select: { loadId: true },
+    })
+    expect(lines.map((line) => line.loadId).sort()).toEqual([first])
+  })
+})
+
+describe('at any count (owner’s report 2026-12-22: 166 answered 500)', () => {
+  it('voids 300 in one action — page, audit and Undo agree, and Undo puts back exactly those 300', async () => {
+    const N = 300
+    const tag = `V300${nonce}`
+    const seed = await bareLoad(`${tag}-0`)
+    // CLONED, NOT BOOKED ONE BY ONE: 299 `createLoad` transactions would be
+    // the test's cost, not Void's. A clone is a booked load in every column
+    // Void reads.
+    const row = await owner.load.findUniqueOrThrow({ where: { id: seed } })
+    const { id: _id, loadNumber, referenceNumber: _r, ...rest } = row
+    void _id
+    void _r
+    await owner.load.createMany({
+      data: Array.from({ length: N - 1 }, (_, k) => ({
+        ...rest,
+        loadNumber: `${loadNumber}-${k + 1}`,
+        referenceNumber: `${tag}-${k + 1}`,
+      })) as never,
+    })
+    const params = readLoadListParams({ ref: tag })
+    const live = () =>
+      owner.load.count({
+        where: {
+          organizationId,
+          referenceNumber: { startsWith: tag },
+          deletedAt: null,
+        },
+      })
+    expect(await live()).toBe(N)
+
+    const preview = await run('ACCOUNTING', {
+      step: 'preview',
+      all: true,
+      params,
+    })
+    expect(preview.kind).toBe('preview')
+    if (preview.kind !== 'preview') return
+    expect(preview.plan.voidable).toHaveLength(N)
+
+    const started = Date.now()
+    const done = await run('ACCOUNTING', { all: true, params, expect: N })
+    const elapsed = Date.now() - started
+    expect(done).toMatchObject({ kind: 'done', mode: 'void', count: N })
+    if (done.kind !== 'done') return
+    // ONE SET-BASED WRITE: well inside the default 10 s transaction budget.
+    expect(elapsed).toBeLessThan(10_000)
+
+    // AGREEMENT, BOTH SIDES > 0: the ids Undo will carry, the rows the list
+    // no longer shows, and the audit's DELETE rows are the same 300.
+    expect(done.ids).toHaveLength(N)
+    expect(await live()).toBe(0)
+    const voided = await owner.load.findMany({
+      where: {
+        organizationId,
+        referenceNumber: { startsWith: tag },
+        deletedAt: { not: null },
+      },
+      select: { id: true },
+    })
+    expect(voided.map((load) => load.id).sort()).toEqual([...done.ids].sort())
+    const audited = await owner.auditLog.count({
+      where: {
+        organizationId,
+        entityType: 'Load',
+        action: 'DELETE',
+        entityId: { in: done.ids },
+      },
+    })
+    expect(audited).toBe(N)
+
+    // ONE UNDO FOR THE WHOLE ACTION: the ids the void returned.
+    const undone = await run('ACCOUNTING', {
+      mode: 'restore',
+      ids: done.ids,
+    })
+    expect(undone).toMatchObject({ kind: 'done', mode: 'restore', count: N })
+    expect(await live()).toBe(N)
+  }, 180_000)
 })
 
 describe('who may', () => {

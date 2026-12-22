@@ -80,6 +80,31 @@ export const draftNumberFor = (batchId: string, driverId: string) =>
   `${DRAFT_NUMBER_PREFIX}${batchId.slice(-8)}-${driverId.slice(-8)}`
 
 /**
+ * The placeholder for a rebuilt draft, stepping past any number the batch
+ * already holds (TMS §6.7 v11.82).
+ *
+ * A VOIDED UNPOSTED STATEMENT KEEPS ITS PLACEHOLDER — `voidSettlement` keeps
+ * the row so the record shows it happened. The driver's freight is
+ * settleable again, so the batch's next rebuild makes that driver a new
+ * draft, and `draftNumberFor` gave it the very number the Void row holds:
+ * the database refused it (P2002), every rebuild of that batch failed, and a
+ * bulk Void of 166 loads on dev answered 500 (owner's report 2026-12-22).
+ * `-2`, `-3`, … until free. `taken` is every number still on the batch.
+ */
+export function draftNumberAvoiding(
+  batchId: string,
+  driverId: string,
+  taken: ReadonlySet<string>,
+): string {
+  const base = draftNumberFor(batchId, driverId)
+  if (!taken.has(base)) return base
+  for (let k = 2; ; k += 1) {
+    const next = `${base}-${k}`
+    if (!taken.has(next)) return next
+  }
+}
+
+/**
  * The prefixes a statement number is actually ISSUED under.
  *
  * `ST-` is the organization-wide series; `STL-` is the older per-driver path

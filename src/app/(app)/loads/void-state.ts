@@ -18,6 +18,8 @@ export interface VoidState {
   nonce: number
   /** Bumped on every write, which ends a "select all". */
   writes: number
+  /** The loads the last Void wrote: the result line's Undo restores these. */
+  undoIds: string[]
 }
 
 export const VOID_INITIAL: VoidState = {
@@ -30,4 +32,5 @@ export const VOID_INITIAL: VoidState = {
   error: null,
   nonce: 0,
   writes: 0,
+  undoIds: [],
 }

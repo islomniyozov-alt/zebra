@@ -321,6 +321,9 @@ export default async function LoadsPage({
     confirm: t('loads.void.confirm'),
     restoreConfirm: t('loads.void.restoreConfirm'),
     cancel: t('loads.void.cancel'),
+    undo: t('loads.void.undo'),
+    working: t('loads.void.working'),
+    restoring: t('loads.void.restoring'),
   }
   const uncrewed = (row: LoadRow) =>
     row.drivers.length === 0 && row.truckId === null

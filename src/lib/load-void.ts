@@ -225,9 +225,11 @@ function scopeRefusal(
 
 export interface VoidResult {
   voided: number
+  /** The loads this write voided — what one Undo puts back. */
+  voidedIds: string[]
   refused: VoidPlan['refused']
-  /** Unposted statements rebuilt without the voided loads. */
-  draftsRebuilt: number
+  /** Batches whose Unposted statements carried a voided load. */
+  draftBatches: string[]
 }
 
 /**
@@ -237,9 +239,11 @@ export interface VoidResult {
  * writes one DELETE row per load (who and when). The `deletedAt: null` guard
  * makes a second click a no-op rather than a new timestamp.
  *
- * THEN THE DRAFTS. A load on an Unposted statement leaves it: each batch that
- * carried one is rebuilt by `refreshDraft`, whose reader (`SETTLEABLE_LOAD`)
- * leaves a deleted load out — so a voided load never reaches a batch.
+ * THE DRAFTS ARE NOT REBUILT HERE (TMS §6.7 v11.82). A load on an Unposted
+ * statement leaves it when its batch is rebuilt by `rebuildDrafts`, each batch
+ * in a transaction of its own after this one commits: one rebuild of a
+ * 33-statement batch took ~26 s on dev, and a selection's batches have no
+ * bound, so inside this transaction they ran the void past its budget.
  */
 export async function voidLoads(
   tx: TxClient,
@@ -259,12 +263,66 @@ export async function voidLoads(
           where: { id: { in: voidIds }, deletedAt: null },
           data: { deletedAt: now },
         })
-  let draftsRebuilt = 0
-  for (const batchId of plan.draftBatches) {
-    const refreshed = await refreshDraft(tx, batchId)
-    if (refreshed.ok) draftsRebuilt += 1
+  // THE IDS UNDO PUTS BACK. The guard above means a load voided by someone
+  // else a moment earlier is not counted; only then are they re-read.
+  const voidedIds =
+    count === voidIds.length
+      ? voidIds
+      : (
+          await tx.load.findMany({
+            where: { id: { in: voidIds }, deletedAt: now },
+            select: { id: true },
+          })
+        ).map((row) => row.id)
+  return {
+    voided: count,
+    voidedIds,
+    refused: plan.refused,
+    draftBatches: plan.draftBatches,
   }
-  return { voided: count, refused: plan.refused, draftsRebuilt }
+}
+
+/** Runs `fn` in one transaction of its own — `withCurrentOrg` in the action. */
+export type InTransaction = <T>(fn: (tx: TxClient) => Promise<T>) => Promise<T>
+
+/** One batch whose Unposted statements a void touched. */
+export interface DraftBatch {
+  id: string
+  batchNumber: string | null
+}
+
+/**
+ * Rebuild each batch a void touched, EACH IN A TRANSACTION OF ITS OWN (TMS
+ * §6.7 v11.82), so no count of loads or batches meets one transaction's
+ * budget. `refreshDraft`'s reader (`SETTLEABLE_LOAD`) leaves a deleted load
+ * out, so a rebuilt draft no longer carries a voided load.
+ *
+ * A REBUILD THAT FAILS IS NAMED, NOT THROWN: the loads are already voided and
+ * committed, and the person is told which batch to open and Refresh. A
+ * batch that is no longer a draft has nothing to rebuild and is neither.
+ */
+export async function rebuildDrafts(
+  inTransaction: InTransaction,
+  batches: readonly DraftBatch[],
+): Promise<{ rebuilt: number; failed: DraftBatch[] }> {
+  let rebuilt = 0
+  const failed: DraftBatch[] = []
+  for (const batch of batches) {
+    try {
+      const refreshed = await inTransaction((tx) => refreshDraft(tx, batch.id))
+      if (refreshed.ok) rebuilt += 1
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'void.rebuild.failed',
+          batch: batch.batchNumber,
+          error: String((error as Error)?.message ?? error).slice(0, 500),
+        }),
+      )
+      failed.push(batch)
+    }
+  }
+  return { rebuilt, failed }
 }
 
 /**
@@ -409,8 +467,11 @@ export type VoidOutcome =
       kind: 'done'
       mode: 'void' | 'restore'
       count: number
+      /** The loads this write acted on — what Undo puts back after a void. */
+      ids: string[]
       refused: VoidPlan['refused']
-      draftsRebuilt: number
+      /** For `rebuildDrafts`, after this transaction commits. */
+      draftBatches: DraftBatch[]
     }
 
 /**
@@ -457,12 +518,21 @@ export async function runVoid(
   const act = plan.voidable.map((load) => load.id)
   if (request.mode === 'void') {
     const result = await voidLoads(tx, act, scope, now)
+    const draftBatches =
+      result.draftBatches.length === 0
+        ? []
+        : await tx.settlementBatch.findMany({
+            where: { id: { in: result.draftBatches } },
+            select: { id: true, batchNumber: true },
+            orderBy: { batchNumber: 'asc' },
+          })
     return {
       kind: 'done',
       mode: 'void',
       count: result.voided,
+      ids: result.voidedIds,
       refused: plan.refused,
-      draftsRebuilt: result.draftsRebuilt,
+      draftBatches,
     }
   }
   const result = await restoreLoads(tx, act, scope)
@@ -470,7 +540,8 @@ export async function runVoid(
     kind: 'done',
     mode: 'restore',
     count: result.restored,
+    ids: [],
     refused: plan.refused,
-    draftsRebuilt: 0,
+    draftBatches: [],
   }
 }

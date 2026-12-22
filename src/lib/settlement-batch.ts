@@ -8,7 +8,7 @@ import {
   allocateSeries,
   batchNumberOf,
   BATCH_SERIES,
-  draftNumberFor,
+  draftNumberAvoiding,
   ensureStatementNumber,
   isPlaceholderNumber,
   statementNumberOf,
@@ -990,6 +990,17 @@ export async function refreshDraft(
       .map((row) => [row.driverId, row]),
   )
   await tx.settlement.deleteMany({ where: { batchId, status: 'DRAFT' } })
+  // EVERY NUMBER STILL ON THE BATCH — approved, paid and VOID rows — which a
+  // rebuilt draft must not take (`draftNumberAvoiding`, TMS §6.7 v11.82). All
+  // of them, not a prefix: a placeholder has more than one shape.
+  const taken = new Set(
+    (
+      await tx.settlement.findMany({
+        where: { batchId },
+        select: { settlementNumber: true },
+      })
+    ).map((row) => row.settlementNumber),
+  )
 
   // ── THE SCOPE AND THE EXCLUSIONS COME OFF THE BATCH ───────────────────
   //
@@ -1027,6 +1038,10 @@ export async function refreshDraft(
   const typeOf = new Map(drivers.map((row) => [row.driverId, row.driverType]))
   for (const settlement of result.settlements) {
     const keep = kept.get(settlement.driverId)
+    const settlementNumber =
+      keep?.settlementNumber ??
+      draftNumberAvoiding(batch.id, settlement.driverId, taken)
+    taken.add(settlementNumber)
     await tx.settlement.create({
       data: {
         ...(keep ? { id: keep.id } : {}),
@@ -1041,9 +1056,7 @@ export async function refreshDraft(
         // NO NUMBER ON A DRAFT. A number issued to something that may never
         // exist is a gap in a series nobody can explain later.
         // An unposted statement's own number, kept (above).
-        settlementNumber:
-          keep?.settlementNumber ??
-          draftNumberFor(batch.id, settlement.driverId),
+        settlementNumber,
         periodStart: period.start,
         periodEnd: period.end,
         unitNumber: settlement.unitNumber,
