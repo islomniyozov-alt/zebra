@@ -1,5 +1,6 @@
 import type { LoadBillingStatus, Prisma } from '@/generated/prisma/client'
 import { NOT_CLOSED_HISTORY } from './billing-status'
+import { closedRecordWhere } from './closed-record'
 import { readyToInvoiceWhere } from './invoices'
 import {
   localDateIn,
@@ -109,6 +110,9 @@ export function unassignedFinishedWhere(): Prisma.LoadWhereInput {
     operationalStatus: 'POD_RECEIVED',
     totalRevenueCents: { gt: 0 },
     OR: [{ driverId: null }, { truckId: null }],
+    // v11.83: it opens on Needs crew, which leaves closed records out — so
+    // does the count, or the tile and the list disagree.
+    NOT: closedRecordWhere(),
   }
 }
 

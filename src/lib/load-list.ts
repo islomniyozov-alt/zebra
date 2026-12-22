@@ -6,6 +6,7 @@ import type {
 import { readyToInvoiceWhere } from './invoices'
 import { loadSearchWhere } from './load-search'
 import { tabWhere } from './load-tabs'
+import { closedMissingCrewWhere } from './closed-record'
 import { dateRange, type DateRange } from './date-range'
 import {
   deliveryRangeWhere,
@@ -57,6 +58,12 @@ export interface LoadListParams {
    * every other filter. The one switch on `deletedAt`, in both spellings.
    */
   voided?: boolean
+  /**
+   * `?crewClosed=1` (TMS §6.7 v11.83): closed records with no driver or no
+   * truck — Filters → "Closed, missing truck/driver". A filter like the
+   * others; `closedMissingCrewWhere` and its SQL in both spellings.
+   */
+  crewClosed?: boolean
 }
 
 export function readLoadListParams(
@@ -91,6 +98,7 @@ export function readLoadListParams(
     customer: one('customer'),
     driver: one('driver'),
     voided,
+    crewClosed: one('crewClosed') === '1',
     // THE VOIDED LIST HAS NO TABS AND NO NAMED VIEW (v11.80): Needs crew and
     // the dated views carry their own `deletedAt: null`, so either would
     // always be empty there.
@@ -119,6 +127,7 @@ export function loadListWhere(
   const base: Prisma.LoadWhereInput = {
     AND: [
       params.voided ? { deletedAt: { not: null } } : { deletedAt: null },
+      params.crewClosed ? closedMissingCrewWhere() : {},
       scope,
       params.company ? { companyId: params.company } : {},
       loadSearchWhere(params.ref, ctx),

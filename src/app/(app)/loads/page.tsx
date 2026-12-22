@@ -285,8 +285,11 @@ export default async function LoadsPage({
   // NEEDS CREW (§6.7 v11.76): its own table, and three reads of its own —
   // the page's loads' seats and file crew, the drivers, the trucks — on this
   // tab only. Every other tab costs what it cost.
+  // Filters → "Closed, missing truck/driver" (v11.83) is shown in the same
+  // table, so the seats are filled the same way.
+  const crewClosed = listParams.crewClosed === true && !listParams.voided
   const crew =
-    activeTab === 'needsCrew'
+    activeTab === 'needsCrew' || crewClosed
       ? await withCurrentOrg('read', 'load', (tx) =>
           readNeedsCrewExtras(
             tx,
@@ -424,6 +427,7 @@ export default async function LoadsPage({
           labels={{
             open: t('loads.filter.filter'),
             voided: t('loads.filter.voided'),
+            crewClosed: t('loads.filter.crewClosed'),
             dates: t('loads.filter.dates'),
             picksUpToday: t('loads.view.picksUpToday'),
             deliversThisWeek: t('loads.view.deliversThisWeek'),
@@ -558,7 +562,9 @@ export default async function LoadsPage({
           viewTotal={matching}
           voidLabels={voidLabels}
           labels={{
-            caption: t('loads.tab.needsCrew'),
+            caption: crewClosed
+              ? t('loads.filter.crewClosed')
+              : t('loads.tab.needsCrew'),
             load: t('loads.column.load'),
             reference: t('loads.column.reference'),
             status: t('loads.column.status'),
@@ -572,8 +578,12 @@ export default async function LoadsPage({
             selected: t('needsCrew.selected'),
             select: t('needsCrew.select'),
             warnings: t('needsCrew.warnings'),
-            emptyTitle: t('needsCrew.empty.title'),
-            emptyBody: t('needsCrew.empty.body'),
+            emptyTitle: crewClosed
+              ? t('needsCrew.closed.empty.title')
+              : t('needsCrew.empty.title'),
+            emptyBody: crewClosed
+              ? t('needsCrew.closed.empty.body')
+              : t('needsCrew.empty.body'),
           }}
         />
       ) : (

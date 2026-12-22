@@ -3,6 +3,7 @@ import { listedAuthorities } from './companies'
 import { listWhere, loadListWhere, type LoadListParams } from './load-list'
 import { viewContext } from './load-views'
 import { can, type AuthorizedSession } from './permissions'
+import { POSTED_STATEMENTS } from './closed-record'
 import { refreshDraft } from './settlement-batch'
 import { companyScopeFilter, type TxClient } from './tenancy'
 
@@ -99,7 +100,8 @@ export function voidScopeOf(session: AuthorizedSession): VoidScope {
 /** The most loads one Void or Undo acts on. A view larger than this is refused whole. */
 export const VOID_LIMIT = 2000
 
-const POSTED = ['APPROVED', 'PAID'] as const
+/** Posted and Paid — the list a closed record reads (`closed-record.ts`). */
+const POSTED = POSTED_STATEMENTS
 
 /** The columns and relations `voidRefusal` and the dialog need. */
 const VOID_SELECT = {

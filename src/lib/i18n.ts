@@ -908,6 +908,10 @@ const en = {
   'loads.void.error.stale':
     'The view changed since the dialog opened. Nothing was written; look again.',
   'loads.filter.voided': 'Voided loads',
+  'loads.filter.crewClosed': 'Closed, missing truck/driver',
+  'needsCrew.closed.empty.title': 'No closed load is missing its crew',
+  'needsCrew.closed.empty.body':
+    'Loads on a Posted or Paid statement, invoiced, factored or paid against show here when the driver or the truck is missing.',
   'loads.voided.title': 'Voided loads',
   'loads.voided.back': 'Back to loads',
   'loads.voided.at': 'Voided',
@@ -4862,6 +4866,10 @@ const ru: Dictionary = {
   'loads.void.error.stale':
     'Вид изменился, пока был открыт диалог. Ничего не записано; посмотрите ещё раз.',
   'loads.filter.voided': 'Аннулированные',
+  'loads.filter.crewClosed': 'Закрытые, без тягача/водителя',
+  'needsCrew.closed.empty.title': 'У всех закрытых грузов есть экипаж',
+  'needsCrew.closed.empty.body':
+    'Грузы в проведённой или оплаченной ведомости, выставленные в счёт, переданные факторингу или оплаченные появляются здесь, если нет водителя или тягача.',
   'loads.voided.title': 'Аннулированные грузы',
   'loads.voided.back': 'Назад к грузам',
   'loads.voided.at': 'Аннулирован',

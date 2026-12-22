@@ -1,5 +1,6 @@
 import { Prisma } from '@/generated/prisma/client'
 import { READY, type LoadListParams } from './load-list'
+import { CLOSED_MISSING_CREW_SQL, CLOSED_RECORD_SQL } from './closed-record'
 import { isLoadTab, LOAD_TABS, TAB_STATUSES, type LoadTab } from './load-tabs'
 import { addDays, type DateRange } from './date-range'
 import {
@@ -145,7 +146,7 @@ const NOT_CANCELLED = Prisma.sql`l."isCancelled" = false`
 const QUEUE = Prisma.sql`${NOT_CLOSED} AND ${NOT_CANCELLED}`
 const NO_SEAT = Prisma.sql`(l."driverId" IS NULL OR l."truckId" IS NULL)`
 /** `needsCrewWhere` (load-tabs.ts) in SQL. */
-const NEEDS_CREW_SQL = Prisma.sql`(${QUEUE} AND ${NO_SEAT})`
+const NEEDS_CREW_SQL = Prisma.sql`(${QUEUE} AND ${NO_SEAT} AND NOT ${CLOSED_RECORD_SQL})`
 
 /**
  * The zone a stop is dated in: its state's, else its authority's. Generated
@@ -194,7 +195,7 @@ const VIEW_SQL: Record<LoadViewName, (ctx: ViewContext) => Prisma.Sql> = {
   noRate: () =>
     Prisma.sql`(${QUEUE} AND l."operationalStatus" = 'POD_RECEIVED' AND l."totalRevenueCents" <= 0)`,
   unassignedFinished: () =>
-    Prisma.sql`(${QUEUE} AND l."operationalStatus" = 'POD_RECEIVED' AND l."totalRevenueCents" > 0 AND ${NO_SEAT})`,
+    Prisma.sql`(${QUEUE} AND l."operationalStatus" = 'POD_RECEIVED' AND l."totalRevenueCents" > 0 AND ${NO_SEAT} AND NOT ${CLOSED_RECORD_SQL})`,
   unassigned: () =>
     Prisma.sql`(${QUEUE} AND l."operationalStatus" IN ('AVAILABLE', 'BOOKED') AND ${NO_SEAT})`,
   readyToInvoice: () => READY_SQL,
@@ -336,6 +337,8 @@ function baseSql(
       ? Prisma.sql`l."deletedAt" IS NOT NULL`
       : Prisma.sql`l."deletedAt" IS NULL`,
   ]
+  // `?crewClosed=1` (v11.83): closed records with an empty seat.
+  if (params.crewClosed) parts.push(CLOSED_MISSING_CREW_SQL)
   if (companyScopes.length > 0) {
     parts.push(Prisma.sql`l."companyId" = ANY(${[...companyScopes]}::text[])`)
   }

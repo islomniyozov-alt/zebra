@@ -504,10 +504,21 @@ describe('each loads tab agrees with its list, both above zero', () => {
           ? Object.keys(ids).sort()
           : tab === 'needsCrew'
             ? // NEEDS CREW (§6.7 v11.76): no load here holds a truck, so every
-              // one is missing a seat — except the archive load, which is
-              // closed history and on no working tab.
+              // one is missing a seat — except the closed records (v11.83):
+              // the archive load, closed history, and the four whose billing
+              // says an invoice exists. `closed-record.test.ts` holds the
+              // predicate itself.
               Object.keys(ids)
-                .filter((key) => key !== 'archive')
+                .filter(
+                  (key) =>
+                    ![
+                      'archive',
+                      'invoiced',
+                      'partial',
+                      'paid',
+                      'writtenOff',
+                    ].includes(key),
+                )
                 .sort()
             : EXPECTED[tab],
       )

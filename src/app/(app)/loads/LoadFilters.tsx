@@ -39,6 +39,8 @@ export const FILTER_PARAMS = [
   'billing',
   // The voided list (§6.7 v11.80).
   'voided',
+  // Closed records missing a seat (§6.7 v11.83).
+  'crewClosed',
 ] as const
 
 interface Props {
@@ -49,6 +51,8 @@ interface Props {
     open: string
     /** "Voided loads" (§6.7 v11.80). */
     voided?: string
+    /** "Closed, missing truck/driver" (§6.7 v11.83). */
+    crewClosed: string
     dates: string
     picksUpToday: string
     deliversThisWeek: string
@@ -79,7 +83,8 @@ export function activeFilterCount(params: URLSearchParams): number {
     (view !== null && (PRESETS as readonly string[]).includes(view) ? 1 : 0) +
     (params.get('customer') ? 1 : 0) +
     (params.get('driver') ? 1 : 0) +
-    (params.get('voided') === '1' ? 1 : 0)
+    (params.get('voided') === '1' ? 1 : 0) +
+    (params.get('crewClosed') === '1' ? 1 : 0)
   )
 }
 
@@ -136,6 +141,32 @@ export function LoadFilters({ selected, showVoided = false, labels }: Props) {
         selectedLabel={selected.driver}
         labels={labels.driver}
       />
+      {/* CLOSED, MISSING TRUCK/DRIVER (§6.7 v11.83): closed records with an
+       * empty seat, which Needs crew leaves out. A filter like the others;
+       * the tab and the named view go with it, since Needs crew is always
+       * empty under it. */}
+      <button
+        type="button"
+        data-crew-closed-toggle
+        aria-pressed={params.get('crewClosed') === '1'}
+        onClick={() =>
+          replace((query) => {
+            if (query.get('crewClosed') === '1') {
+              query.delete('crewClosed')
+              return
+            }
+            query.set('crewClosed', '1')
+            query.delete('tab')
+            query.delete('view')
+          })
+        }
+        className={cx(
+          'h-control-compact self-start rounded-control border px-z2 text-xs font-medium',
+          params.get('crewClosed') === '1' ? CONTROL_ON : CONTROL_IDLE,
+        )}
+      >
+        {labels.crewClosed}
+      </button>
       {/* THE VOIDED LIST (§6.7 v11.80): voided loads in place of live ones.
        * It has no tabs and no named view, so both go with it. */}
       {showVoided && labels.voided ? (

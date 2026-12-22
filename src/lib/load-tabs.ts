@@ -1,6 +1,7 @@
 import type { LoadOperationalStatus, Prisma } from '@/generated/prisma/client'
 import { unpaidWhere, upcomingWhere, type ViewContext } from './load-views'
 import { NOT_CLOSED_HISTORY } from './billing-status'
+import { closedRecordWhere } from './closed-record'
 
 // ---------------------------------------------------------------------------
 // THE LOADS LIST'S SIX TABS (TMS-DESIGN-SYSTEM.md §6.7, the second pass,
@@ -45,7 +46,8 @@ export const TAB_STATUSES = {
 
 /**
  * NEEDS CREW (TMS §6.7 v11.76): no driver or no truck, whatever the status —
- * not deleted, not cancelled, not closed history. The grouped count restates
+ * not deleted, not cancelled, not closed history, and (v11.83) not a closed
+ * record (`closedRecordWhere`): closed history is not work. The grouped count restates
  * it in SQL (`load-list-counts.ts`, `NO_SEAT` under `QUEUE`).
  */
 export function needsCrewWhere(): Prisma.LoadWhereInput {
@@ -54,6 +56,7 @@ export function needsCrewWhere(): Prisma.LoadWhereInput {
     deletedAt: null,
     isCancelled: false,
     OR: [{ driverId: null }, { truckId: null }],
+    NOT: closedRecordWhere(),
   }
 }
 

@@ -1,4 +1,5 @@
 import { Prisma } from '@/generated/prisma/client'
+import { CLOSED_RECORD_SQL } from '@/lib/closed-record'
 import { agingSumsSql } from '@/lib/factoring'
 import { asNumber } from '@/lib/sql-json'
 import {
@@ -224,6 +225,7 @@ export function needsYouSql(
            AND l."operationalStatus" = 'POD_RECEIVED'
            AND l."totalRevenueCents" > 0
            AND (l."driverId" IS NULL OR l."truckId" IS NULL)
+           AND NOT ${CLOSED_RECORD_SQL}
        )::bigint
        FROM "Load" l WHERE ${LIVE} ${loadScope}) AS unassigned_finished,
 
@@ -234,6 +236,7 @@ export function needsYouSql(
            AND l."operationalStatus" = 'POD_RECEIVED'
            AND l."totalRevenueCents" > 0
            AND (l."driverId" IS NULL OR l."truckId" IS NULL)
+           AND NOT ${CLOSED_RECORD_SQL}
        ), 0)::bigint
        FROM "Load" l WHERE ${LIVE} ${loadScope}) AS unassigned_finished_cents,
 
